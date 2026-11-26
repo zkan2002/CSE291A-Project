@@ -1,0 +1,15 @@
+{
+  "goal": "Bounded Phase 2 simulator pilot: log mean SLO-goodput over 10 matched dev runs (16k, 8 slots, resident, 1 s median tool delay, seeds 1-5 x rates 0.025/0.05) for three fixed admission arms. Selection follows the pre-registered paired rule in docs/research/phase2-pilot-plan.md, not keep/discard.",
+  "command": "bash scripts/phase2-sim-pilot.sh results/phase2-sim-pilot/exp-$(date +%Y%m%dT%H%M%S) 2>&1",
+  "metric_pattern": "ARM \\S+ PRIMARY (\\d+\\.\\d+)",
+  "metric_command": null,
+  "direction": "maximize",
+  "files_in_scope": ["configs/phase2-sim-arm.txt"],
+  "timeout_seconds": 600,
+  "validation_command": "python -m uv run pytest -q",
+  "session_id": "phase2-sim-pilot-footprint-nov26",
+  "max_experiments": 2,
+  "runs_per_experiment": 1,
+  "created_at": "<set at /autoresearch setup>",
+  "config_hash": "<computed at /autoresearch setup>"
+}

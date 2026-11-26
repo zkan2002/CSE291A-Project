@@ -1,0 +1,196 @@
+# Phase 2 simulator pilot: footprint admission, strict FIFO vs. bounded bypass
+
+Kickoff plan, 2026-11-26. Companion to [`phase2-techniques.md`](phase2-techniques.md)
+(primary-source technique comparison). Terms follow [`GLOSSARY.md`](../../GLOSSARY.md).
+Status: **designed, gated, not yet run** — arms B and C are not implemented. Open decisions are
+listed in [§8](#8-decisions-still-open).
+
+## 1. Question
+
+Phase 1 (report §3) chose footprint-based admission: hold a model request when its in-flight
+footprint (prompt + `n_predict`), added to that of every model request in flight, would exceed
+the memory budget. Gating on the budget creates a new choice that FIFO by slot count never had:
+**when the head of the queue cannot fit, may a later, smaller request pass it?**
+
+The pilot separates two effects:
+
+- **Budget enforcement** (B − A): the effect of holding requests that would overflow, with
+  queue order fixed at FIFO.
+- **Queue order** (C − B): the effect of letting one later request pass a blocked head, with the
+  budget rule fixed.
+
+## 2. Pressure check (done): the FIFO control does overflow in the simulator
+
+Request-level FIFO, N = 8 on 8 slots, 16k, resident, 1 s median tool delay, dev seeds 1–5,
+Phase 1 run protocol (60 s warm-up, 8-min measured window, drain). Pool failures = agent tasks
+failed with `pool_exhausted`, over agent tasks measured. The workloads are identical across rows
+(task counts match seed for seed).
+
+| | 0.025 tasks/s: pool failures (seeds hit) | 0.05 tasks/s: pool failures (seeds hit) | timeouts | mean goodput /min (0.025, 0.05) |
+| --- | --- | --- | --- | --- |
+| Simulator, default timing (0.01 s/output token, 0.0002 s/prompt token) | 4 / 56 = 7% (2/5) | 30 / 126 = 24% (5/5) | 0 | 1.300, 2.400 |
+| Simulator, **calibrated** timing (0.017, 0.00048) | 13 / 56 = 23% (3/5) | 37 / 126 = 29% (5/5) | 0 | 1.075, 2.225 |
+| Real GPU, machine B (Phase 1 Stage A2) | 12 / 56 = 21% (3/5) | 41 / 126 = 33% (5/5) | 0 | — |
+
+- **Calibration.** Machine B's matched runs have median decode 0.0171 s per output token
+  (p90 0.023) and median prefill 0.00048 s per uncached prompt token (requests with more than
+  1,000 uncached tokens). The simulator's defaults are 1.7× and 2.4× faster than that. Faster
+  service leaves fewer model requests in flight together, so the defaults understate pool
+  pressure, most of all at 0.025 tasks/s. The pilot uses the calibrated timing (decision D5).
+- **Gate.** `scripts/phase2_pilot_score.py --gate` passes when, at each rate, the control has a
+  pool failure on at least 2 of its 5 seeds and loses at least 5% of its agent tasks to pool
+  failures. Both timings pass.
+- **Determinism.** Rerunning the calibrated check gave byte-identical `tasks.jsonl`,
+  `requests.jsonl` and `kv.jsonl` for all 10 runs. One run per (arm, rate, seed) is therefore
+  exact, and `runs_per_experiment = 1`.
+- **No queueing in the control.** Mean queueing is 0.00 s: at these rates 8 slots never all fill,
+  so every goodput loss in A is an overflow abort. Queue order can only matter in B and C, where
+  the gate makes requests wait.
+- **Few tasks at the low rate.** At 0.025 tasks/s, seeds 1 and 4 have no pool failures. If the
+  gate causes no queueing harm there, B − A will be an exact tie on those seeds, and power at
+  this rate is low. Ties are kept and counted.
+
+## 3. Arms
+
+All three arms run at concurrency N = 8 on 8 slots, with request-level admission. Each uses
+`RequestLevelFifo`'s `id_slot` pinning unchanged: the task's previous slot if free, else a slot
+no other task under way was last on, else any free slot. Only the admission test differs.
+
+| Arm | Policy name | Admits the next pending model request (arrival order) when |
+| --- | --- | --- |
+| **A** (matched control) | `request_level_fifo` | fewer than N in flight |
+| **B** (strict footprint) | `footprint_fifo` | fewer than N in flight **and** in-flight footprint + its prompt + `n_predict` ≤ budget; the first request that fails stops the scan |
+| **C** (bounded bypass) | `footprint_bypass1` | as B; while the head is blocked by the footprint test, the **first later request in arrival order** that fits may be admitted, **at most once per blocked head**; after that, nothing passes the head until it is admitted |
+
+Facts that bound what the pilot can show:
+
+- **Every model request fits alone.** The largest final context in the default mix is about
+  10,600 + 400 tokens, under 16,384, so a blocked head always admits once enough in-flight
+  requests finish. B cannot deadlock, and in C the head waits at most until the requests in flight
+  plus one bypasser have drained.
+- **No pool failures in B or C, by construction, in the simulator.** The simulated pool aborts
+  only when the running requests' KV, after every idle slot is purged, exceeds the pool. Running
+  KV never exceeds prompt + `n_predict`. So B and C must show 0 pool failures. A nonzero count is
+  an implementation bug, not a finding. Whether the gate prevents aborts on llama-server is a GPU
+  question (Phase 1 report: "consistency, not prevention").
+- **Retained context is not counted** in B or C (decision D1). Idle retained context stays in the
+  pool until the runtime purges it to make room. That trades overflow aborts for recomputed
+  prefixes, and `cached_token_fraction` measures the cost.
+- **Implementation.** B and C are not in `policy.py` yet. They are written test-first before the
+  pilot (§7, step 1).
+
+## 4. Design
+
+- **Experimental unit / block.** One (rate, seed) development workload: 2 × 5 = 10 blocks. Every
+  arm runs on every block, on identical agent tasks (common random numbers), so comparisons are
+  **paired within a block**. The replicate is the seed. Agent tasks within a run are not
+  independent replicates, because an overflow abort fails several together, so CIs are never
+  taken over tasks.
+- **Run-order nuisance: none.** The simulator is deterministic and keeps no state between runs.
+  Each sweep run gets a fresh runtime on a virtual clock, so the order of runs within an
+  invocation cannot matter.
+- **Not a 2×2 factorial, by necessity.** Queue order has no meaning without the budget gate.
+  Under A, a request is held only when all N slots are busy, and then every pending request is
+  equally blocked, so "A + bypass" ≡ A. The design is a **nested ablation**: B − A
+  estimates budget enforcement under FIFO order, and C − B estimates order under the gate. An
+  interaction is not estimable, and the report must not claim one.
+- **Structural ties.** In a block where C makes no bypass (`overtakes` = 0), C ≡ B exactly. The
+  scorer prints overtakes per run and the report gives the number of structural ties beside the
+  C − B estimate. A and B must have 0 overtakes, which checks the implementation.
+- **Held fixed.** Slot count (8), N (8), workloads (dev mix, dev seeds 1–5), output lengths
+  (exact `n_predict`), tool delays (1 s median, σ 0.5), budget (16k), cache policy (resident),
+  SLO (3× unloaded time on the reference runtime: 32k, resident, measured once per task and
+  shared by all arms via `unloaded-cache/`), hard timeout (10×), simulator timing (calibrated).
+- **Sensitivity (cheap, optional).** The same 30 runs at default simulator timing. Report
+  conclusions only where the sign of each contrast agrees across the two timings.
+- **Held out.** Every run uses `split = "dev"`, and the scorer exits on any other split.
+  Evaluation seeds and the held-out mix are not touched until the GPU evaluation of the selected
+  policy.
+
+## 5. Metrics and accounting
+
+From `scripts/phase2_pilot_score.py` (the scorer; fixed for the pilot and never in an
+autoresearch scope):
+
+- **Primary:** mean SLO-goodput (agent tasks completed within their task SLO per minute of the
+  8-min window), per arm over its 10 matched runs. Also per rate.
+- **Contrasts:** per-seed paired differences vs the control, labelled `tie` / `REGRESSION`,
+  each with its mean and t-based 95% CI (n = 5 per rate, n = 10 pooled). Compute B − A and
+  C − B from the per-seed tables.
+- **Secondary, per run:** pool failures, timeouts, other failures; long-task completion
+  (`*-long_out-many_steps` classes: completed / arrived); long-task mean wait (admission minus
+  arrival, per model request); mean queueing; overtakes. From `agentserve report`, also
+  `cached_token_fraction` and completion-latency p50/p95, which cover completed tasks only.
+- **Accounting:** every measured agent task is exactly one of within SLO, late, or failed. The
+  scorer asserts `tasks = within + late + failed` per run. It lists missing sweep runs and
+  failed or interrupted attempts, and exits 1 if there are any, so a partial comparison is never
+  reported as complete.
+
+## 6. Pre-registered selection rule (proposed: decision D4)
+
+The pilot is a screen on development workloads and selects at most one policy for the GPU
+evaluation.
+
+1. **Footprint admission must help:** pooled B − A > 0 with the 95% CI excluding 0, and B − A not
+   negative at either rate. If this fails, stop: neither footprint arm goes to the GPU, and the
+   cause is examined first (likely cache loss from purged retained context, or queueing).
+2. **Bypass must earn its complexity:** select C only if pooled C − B ≥ δ = 0.125 tasks/min (one
+   agent task per 8-min run), the CI lower bound is > 0, C − B is not negative at either rate, and
+   long-task completion under C is not lower than under B at either rate. **Otherwise select B**,
+   and report the measured C − B as the reason to keep the simpler scheduler.
+3. Ties, regressions, failed and missing runs are reported in full, whatever is selected.
+
+## 7. Commands
+
+From a clean worktree on a branch off `main`:
+
+1. Implement the two arms test-first (`/mattpocock-skills:tdd`): `FootprintFifo` and
+   `FootprintBypass` in `src/agentserve/policy.py`, registered in `build_policy` as
+   `footprint_fifo` and `footprint_bypass1`. Tests must cover:
+   - never admitting past the budget;
+   - B never admitting behind a blocked head;
+   - C admitting at most one bypasser per head, and the first fitting request in arrival order;
+   - pinning identical to `RequestLevelFifo`;
+   - B ≡ A whenever nothing is blocked.
+
+   Commit.
+2. Benchmark (the whole pilot; about 1 minute on the simulator):
+
+   ```sh
+   bash scripts/phase2-sim-pilot.sh results/phase2-sim-pilot/run1
+   ```
+
+   This runs the pressure gate, then the 30 sweep runs of `configs/phase2-sim-pilot.toml`, then
+   the scorer (`score.txt`) and `agentserve report`. It refuses an existing output directory.
+   Exit 0 means every run completed and was scored; 2 means the gate failed; 1 means some sweep
+   run failed or is missing (listed).
+3. Optional `/autoresearch` wrapper: [`phase2-autoresearch.json`](phase2-autoresearch.json).
+   - **In scope:** only `configs/phase2-sim-arm.txt`, which names the arm whose mean goodput is
+     logged.
+   - **Experiments:** 0 (baseline) `request_level_fifo`, 1 `footprint_fifo`,
+     2 `footprint_bypass1`; `max_experiments = 2`. Seed `session.md`'s Ideas Backlog with exactly
+     those two items and no others.
+   - **What each experiment runs:** the full three-arm sweep into a fresh directory, so every row
+     of `results.tsv` carries the complete comparison in its `score.txt`.
+   - **Scorer and policies:** out of scope, so they cannot change during the loop.
+   - **Validation:** `pytest`.
+   - **Failures:** a crash (failed or missing run) is logged as a `crash` row, not dropped.
+
+   **Keep/discard is not the selection rule:** under autoresearch's strict ">" a tie is logged as
+   `discard`. The selection is made by §6 from `score.txt`. Autoresearch adds only a bounded,
+   append-only log here, and step 2 alone is sufficient.
+
+Not in this pilot: the GPU evaluation (only the selected policy, on held-out evaluation seeds and
+mix, after a sustained-capacity measurement and the machine equivalence check), and the
+long-delay resident vs offload comparison, which stays open until the tool-delay sweep (PR #12)
+reports.
+
+## 8. Decisions still open
+
+| | Decision | Recommended |
+| --- | --- | --- |
+| D1 | What "cannot fit" counts: in-flight footprint only, or plus retained context | In-flight only (retained context is reclaimable by the runtime; counting it can deadlock strict FIFO) |
+| D2 | What "at most one bypass per blocked head" counts: one admitted bypass in total (stateful policy) or one bypasser in flight at a time (stateless) | One in total, stateful; record the departure from `policy.py`'s "pure decision" contract in an ADR |
+| D3 | Which later request bypasses: the first that fits in arrival order, or the smallest | The first that fits (smallest-first would add shortest-job ordering and confound C − B) |
+| D4 | Selection margin δ and rule (§6) | δ = 0.125 tasks/min, CI lower bound > 0, no rate negative, long-task completion not lower |
+| D5 | Simulator timing for the pilot | Calibrated to machine B; default timing as a sign check |

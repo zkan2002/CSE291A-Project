@@ -1,0 +1,49 @@
+# Phase 2 simulator pilot, step 0: does the FIFO control see KV-pool pressure in the simulator?
+# Gate for configs/phase2-sim-pilot.toml: if request-level FIFO has (almost) no pool_exhausted
+# failures here, the footprint-admission comparison has nothing to fix and is not run.
+#   python -m uv run agentserve sweep configs/phase2-sim-pressure-check.toml --out results/phase2-sim-pressure --dry-run
+#   python -m uv run agentserve sweep configs/phase2-sim-pressure-check.toml --out results/phase2-sim-pressure
+#   python -m uv run agentserve report results/phase2-sim-pressure --out results/phase2-sim-pressure/report
+#
+# Fixed exactly as the pilot will fix them: 16k budget, 8 slots, resident caching, 1 s median
+# tool delay (sigma 0.5), default mix, dev seeds 1-5, Phase 1 run protocol (60 s warm-up, 8 min
+# of measured arrivals, drain). N = 8 is request-level FIFO's Phase 1 best N at 16k.
+
+[sweep]
+seeds = [1, 2, 3, 4, 5]
+slots = 8
+
+[[grid]]
+policy = ["request_level_fifo"]
+concurrency = [8]
+memory_budget = [16384]
+arrival_rate = [0.025, 0.05]
+cache_policy = ["resident"]
+
+[base.run]
+seed = 1
+split = "dev"             # development workloads only; never "eval" in the pilot
+warmup_s = 60
+duration_s = 540
+
+[base.workload]
+mix = "default"
+arrival_rate_per_s = 0.05
+arrival_mode = "poisson"
+tool_result_tokens = 200
+tool_delay_median_s = 1.0
+tool_delay_sigma = 0.5
+
+[base.policy]
+name = "request_level_fifo"
+concurrency = 8
+
+[base.runtime]
+kind = "simulated"
+n_slots = 8
+memory_budget_tokens = 16384
+prompt_token_s = 0.00048       # calibrated: median prefill s per uncached token, machine B, request-level N=8, 16k, 0.05/s
+output_token_s = 0.017         # calibrated: median decode s per output token, same runs (sim default 0.01)
+cache_ram_tokens = 0
+cache_idle_slots = false
+cache_prompt = true
