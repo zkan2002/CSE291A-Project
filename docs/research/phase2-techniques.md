@@ -259,7 +259,7 @@ double count.
     that no purge is needed.
 
 **[adaptation] Options.**
-- **(a) In-flight only.** Arm B, decision D1 as recommended.
+- **(a) In-flight only.** Arm B, decision D1 as settled (ADR-0005).
 - **(b) In-flight + retained, with a TTL.** Continuum-style: stop counting a task's retained
   context T after its last completion, for example T = p90 tool delay ≈ 1.9 s. Release it at
   once if that task's next model request is pending, to break the X/Y cycle above.

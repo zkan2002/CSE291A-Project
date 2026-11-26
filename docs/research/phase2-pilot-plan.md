@@ -2,8 +2,9 @@
 
 Kickoff plan, 2026-11-26. Companion to [`phase2-techniques.md`](phase2-techniques.md)
 (primary-source technique comparison). Terms follow [`GLOSSARY.md`](../../GLOSSARY.md).
-Status: **designed, gated, not yet run** — arms B and C are not implemented. Open decisions are
-listed in [§8](#8-decisions-still-open).
+Status: **designed, gated, not yet run**; arms B and C are not implemented. Decisions D1–D5 were
+settled on 2026-11-26 ([§8](#8-decisions-settled-2026-11-26),
+[ADR-0005](../adr/0005-footprint-admission-and-bounded-bypass.md)).
 
 ## 1. Question
 
@@ -126,19 +127,37 @@ autoresearch scope):
   failed or interrupted attempts, and exits 1 if there are any, so a partial comparison is never
   reported as complete.
 
-## 6. Pre-registered selection rule (proposed: decision D4)
+## 6. Pre-registered selection rule (decided: D4)
 
 The pilot is a screen on development workloads and selects at most one policy for the GPU
-evaluation.
+evaluation. `scripts/phase2_pilot_score.py --select` applies the rule and prints
+`SELECT: <arm>` or `SELECT: INCONCLUSIVE`. `tests/test_phase2_pilot_score.py` tests every branch.
 
-1. **Footprint admission must help:** pooled B − A > 0 with the 95% CI excluding 0, and B − A not
-   negative at either rate. If this fails, stop: neither footprint arm goes to the GPU, and the
-   cause is examined first (likely cache loss from purged retained context, or queueing).
-2. **Bypass must earn its complexity:** select C only if pooled C − B ≥ δ = 0.125 tasks/min (one
-   agent task per 8-min run), the CI lower bound is > 0, C − B is not negative at either rate, and
-   long-task completion under C is not lower than under B at either rate. **Otherwise select B**,
-   and report the measured C − B as the reason to keep the simpler scheduler.
-3. Ties, regressions, failed and missing runs are reported in full, whatever is selected.
+- **Pooled CI.** Within each seed, average the two rates' paired SLO-goodput differences. The
+  pooled estimate is the mean and t-based 95% CI (4 degrees of freedom) over those five seed
+  averages. Runs are never pooled as n = 10.
+- **Order of the tests.**
+  1. **Strict footprint (B) qualifies** if the pooled CI of B − A is above 0 and the mean
+     B − A is ≥ 0 at each rate.
+  2. **Bypass (C) is chosen** only if B qualified and C − B meets all four checks below.
+     Otherwise B is kept, and the measured C − B is reported as the reason to keep the simpler
+     scheduler.
+  3. **If B does not qualify,** neither policy goes to the GPU. The GPU run is held and the pilot
+     is reported as inconclusive. Likely causes to examine first: cache loss from purged retained
+     context, or queueing.
+- **Checks on C − B:**
+  - its pooled mean is ≥ δ = 0.125 SLO-met tasks/min (one agent task per 8-min run);
+  - its pooled 95% CI is above 0;
+  - its mean is ≥ 0 at each rate;
+  - long-task completion is preserved at each rate: completed `*-long_out-many_steps` agent
+    tasks, summed over the five seeds, are at least as many under C as under B.
+- **Incomplete pilot.** If any arm lacks five complete seeds at both rates, selection is refused.
+- **Nothing dropped.** Ties, regressions, failed and missing runs are reported in full, whatever
+  is selected.
+- **Timing sensitivity (D5).** The same contrasts are recomputed at default simulator timing
+  (`--sensitivity`). Every pooled or per-rate contrast whose sign differs between the two timings
+  is printed as `SIGN CHANGE` and must be reported as depending on simulator timing. Default
+  timing never enters the selection.
 
 ## 7. Commands
 
@@ -149,7 +168,8 @@ From a clean worktree on a branch off `main`:
    `footprint_fifo` and `footprint_bypass1`. Tests must cover:
    - never admitting past the budget;
    - B never admitting behind a blocked head;
-   - C admitting at most one bypasser per head, and the first fitting request in arrival order;
+   - C admitting at most one bypasser per head, the allowance staying spent after the bypasser
+     finishes, and the first fitting request in arrival order;
    - pinning identical to `RequestLevelFifo`;
    - B ≡ A whenever nothing is blocked.
 
@@ -160,8 +180,11 @@ From a clean worktree on a branch off `main`:
    bash scripts/phase2-sim-pilot.sh results/phase2-sim-pilot/run1
    ```
 
-   This runs the pressure gate, then the 30 sweep runs of `configs/phase2-sim-pilot.toml`, then
-   the scorer (`score.txt`) and `agentserve report`. It refuses an existing output directory.
+   This runs the pressure gate, then the 30 sweep runs of `configs/phase2-sim-pilot.toml`
+   (calibrated timing), then the same 30 at default timing
+   (`configs/phase2-sim-pilot-default-timing.toml`). Last, it writes `score.txt` (per-seed
+   tables, `SELECT:` line and timing sign check), `score-default-timing.txt` and the
+   `agentserve report`. It refuses an existing output directory.
    Exit 0 means every run completed and was scored; 2 means the gate failed; 1 means some sweep
    run failed or is missing (listed).
 3. Optional `/autoresearch` wrapper: [`phase2-autoresearch.json`](phase2-autoresearch.json).
@@ -185,12 +208,12 @@ mix, after a sustained-capacity measurement and the machine equivalence check), 
 long-delay resident vs offload comparison, which stays open until the tool-delay sweep (PR #12)
 reports.
 
-## 8. Decisions still open
+## 8. Decisions (settled 2026-11-26)
 
-| | Decision | Recommended |
+| | Decision | Settled |
 | --- | --- | --- |
-| D1 | What "cannot fit" counts: in-flight footprint only, or plus retained context | In-flight only (retained context is reclaimable by the runtime; counting it can deadlock strict FIFO) |
-| D2 | What "at most one bypass per blocked head" counts: one admitted bypass in total (stateful policy) or one bypasser in flight at a time (stateless) | One in total, stateful; record the departure from `policy.py`'s "pure decision" contract in an ADR |
-| D3 | Which later request bypasses: the first that fits in arrival order, or the smallest | The first that fits (smallest-first would add shortest-job ordering and confound C − B) |
-| D4 | Selection margin δ and rule (§6) | δ = 0.125 tasks/min, CI lower bound > 0, no rate negative, long-task completion not lower |
-| D5 | Simulator timing for the pilot | Calibrated to machine B; default timing as a sign check |
+| D1 | What "cannot fit" counts | In-flight model requests only, each reserving prompt + `n_predict`. Idle context is reclaimable by the runtime, and counting it could leave the head waiting on a continuation queued behind it. ([ADR-0005](../adr/0005-footprint-admission-and-bounded-bypass.md)) |
+| D2 | What "one bypass per blocked head" counts | One in total; the allowance stays spent when the bypassing request finishes, so a stream of small requests cannot keep passing the same head. The bypass policy is therefore stateful (ADR-0005). |
+| D3 | Which later request bypasses | The first later request, in arrival order, that fits. Smallest-first would introduce a second scheduling policy. |
+| D4 | Selection rule | §6: strict qualifies on a pooled CI above 0 and no negative rate; bypass also needs ≥ 0.125 tasks/min over strict, the same CI and per-rate checks, and long-task completion preserved at each rate. If neither qualifies, hold the GPU run and treat the pilot as inconclusive. |
+| D5 | Simulator timing | Calibrated timing for selection (at 0.025/s the calibrated FIFO control loses 13/56 agent tasks to pool failures, against 12/56 on machine B and 4/56 at default timing). Default timing is a sensitivity check; any sign change is reported as depending on timing. |

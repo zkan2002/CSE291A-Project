@@ -100,6 +100,10 @@ def main() -> int:
     ap.add_argument("--gate", action="store_true",
                     help="pressure gate: exit 2 unless, at every rate, the control has a pool_exhausted "
                          "failure on >= 2 of its seeds and a pool-failure rate >= 5%% of its agent tasks")
+    ap.add_argument("--select", action="store_true",
+                    help="apply the pre-registered selection rule (D4) and print SELECT: <arm>|INCONCLUSIVE")
+    ap.add_argument("--sensitivity", type=Path, metavar="SWEEP_DIR", default=None,
+                    help="the same pilot at default simulator timing: report each contrast's sign in both (D5)")
     args = ap.parse_args()
     if args.print_primary:
         rows = [score_run(d) for d in sorted((args.sweep_dir / "runs").iterdir())
@@ -125,19 +129,7 @@ def main() -> int:
             print(f"GATE rate {rate:g}: pool failures on {seeds_hit}/{len(rs)} seeds, "
                   f"{frac:.1%} of tasks -> {'PASS' if passed else 'FAIL'}")
         return 0 if ok and by_rate else 2
-    runs_dir = args.sweep_dir / "runs"
-    rows = [score_run(d) for d in sorted(runs_dir.iterdir())
-            if d.is_dir() and not d.name.endswith(".partial")]
-    attempts = read_jsonl(args.sweep_dir / "sweep.jsonl") if (args.sweep_dir / "sweep.jsonl").exists() else []
-    expected = {s["name"] if isinstance(s, dict) else s
-                for s in json.loads((args.sweep_dir / "sweep.json").read_text()).get("sweep_runs", [])}
-    complete = {d.name for d in runs_dir.iterdir() if d.is_dir() and not d.name.endswith(".partial")}
-    missing = sorted(expected - complete)
-    bad = [a for a in attempts if a.get("status") in ("failed", "interrupted")]
-
-    by = defaultdict(dict)
-    for r in rows:
-        by[(r["arm"], r["rate"])][r["seed"]] = r
+    by, complete, expected, missing, bad = load(args.sweep_dir)
     controls = {rate: seeds for (arm, rate), seeds in by.items() if arm.startswith(args.control + "(")}
     print(f"sweep runs: {len(complete)} complete of {len(expected)}; missing: {missing or 'none'}; "
           f"failed/interrupted attempts: {len(bad)}")
@@ -174,7 +166,114 @@ def main() -> int:
     print()
     for arm, xs in grand.items():
         print(f"PRIMARY {arm}: mean SLO-goodput over matched runs = {statistics.fmean(xs):.4f} (runs={len(xs)})")
-    return 1 if (missing or bad) else 0
+    incomplete = bool(missing or bad)
+    if args.select:
+        print()
+        select(by, incomplete)
+    if args.sensitivity:
+        print()
+        sens_by, *_, s_missing, s_bad = load(args.sensitivity)
+        sensitivity(by, sens_by, args.sensitivity)
+        incomplete |= bool(s_missing or s_bad)
+    return 1 if incomplete else 0
+
+
+# --- contrasts, selection rule and timing sensitivity (decisions D1-D5, phase2-pilot-plan.md) ----
+
+FIFO, STRICT, BYPASS = "request_level_fifo", "footprint_fifo", "footprint_bypass1"
+MARGIN = 0.125
+"""Bypass must beat strict by at least this mean SLO-goodput (tasks/min): one agent task per run."""
+
+
+def load(sweep_dir: Path):
+    """Every complete run of a sweep, scored, as by[(arm, rate)][seed]; plus run bookkeeping."""
+    runs_dir = sweep_dir / "runs"
+    complete = {d.name for d in runs_dir.iterdir() if d.is_dir() and not d.name.endswith(".partial")}
+    expected = set(json.loads((sweep_dir / "sweep.json").read_text()).get("sweep_runs", []))
+    attempts = read_jsonl(sweep_dir / "sweep.jsonl") if (sweep_dir / "sweep.jsonl").exists() else []
+    by = defaultdict(dict)
+    for name in sorted(complete):
+        r = score_run(runs_dir / name)
+        by[(r["arm"], r["rate"])][r["seed"]] = r
+    bad = [a for a in attempts if a.get("status") in ("failed", "interrupted")]
+    return by, complete, expected, sorted(expected - complete), bad
+
+
+def _policy(by, name: str) -> dict[float, dict[int, dict]]:
+    """rate -> seed -> scored run, for the arm whose policy is ``name``."""
+    return {rate: seeds for (arm, rate), seeds in by.items() if arm.startswith(name + "(")}
+
+
+def contrast(by, base: str, arm: str) -> dict:
+    """Paired SLO-goodput differences ``arm - base``: per rate (mean over seeds), and pooled as
+    the mean and 95% CI over seeds of each seed's average difference across the rates."""
+    b, a = _policy(by, base), _policy(by, arm)
+    rates = sorted(set(b) & set(a))
+    per_rate = {}
+    for rate in rates:
+        seeds = sorted(set(b[rate]) & set(a[rate]))
+        per_rate[rate] = [a[rate][s]["goodput"] - b[rate][s]["goodput"] for s in seeds]
+    seeds = sorted(set.intersection(*(set(b[r]) & set(a[r]) for r in rates))) if rates else []
+    seed_avg = [statistics.fmean(a[r][s]["goodput"] - b[r][s]["goodput"] for r in rates) for s in seeds]
+    mean, hw = _ci(seed_avg)
+    return {"rates": rates, "per_rate": {r: statistics.fmean(d) for r, d in per_rate.items() if d},
+            "seed_avg": seed_avg, "mean": mean, "hw": hw, "lo": mean - hw, "n": len(seed_avg)}
+
+
+def _fmt_contrast(name: str, c: dict) -> str:
+    per = ", ".join(f"{r:g}/s {m:+.3f}" for r, m in c["per_rate"].items())
+    return (f"{name}: pooled {c['mean']:+.3f} [95% CI {c['lo']:+.3f}, {c['mean'] + c['hw']:+.3f}] "
+            f"over n={c['n']} seed averages; per rate {per}")
+
+
+def select(by, incomplete: bool) -> str:
+    """The pre-registered selection rule (D4). Prints and returns the arm sent to the GPU, or
+    INCONCLUSIVE (hold the GPU run)."""
+    ba, cb = contrast(by, FIFO, STRICT), contrast(by, STRICT, BYPASS)
+    print(_fmt_contrast(f"budget enforcement ({STRICT} - {FIFO})", ba))
+    print(_fmt_contrast(f"queue order ({BYPASS} - {STRICT})", cb))
+    if incomplete or ba["n"] != 5 or cb["n"] != 5 or len(ba["rates"]) != 2:
+        print("SELECT: REFUSED (incomplete pilot: every arm needs 5 seeds at both rates)")
+        return "REFUSED"
+    strict_checks = {"CI of strict - FIFO above 0": ba["lo"] > 0,
+                     "strict - FIFO mean >= 0 at each rate": all(m >= 0 for m in ba["per_rate"].values())}
+    s, c = _policy(by, STRICT), _policy(by, BYPASS)
+    long_ok = {r: sum(x["long_done"] for x in c[r].values()) >= sum(x["long_done"] for x in s[r].values())
+               for r in cb["rates"]}
+    bypass_checks = {f"bypass - strict pooled mean >= {MARGIN}": cb["mean"] >= MARGIN,
+                     "CI of bypass - strict above 0": cb["lo"] > 0,
+                     "bypass - strict mean >= 0 at each rate": all(m >= 0 for m in cb["per_rate"].values()),
+                     "long-task completions (summed over seeds) under bypass >= strict at each rate":
+                         all(long_ok.values())}
+    for name, checks in (("strict", strict_checks), ("bypass", bypass_checks)):
+        for check, ok in checks.items():
+            print(f"  [{'pass' if ok else 'FAIL'}] {name}: {check}")
+    strict_ok = all(strict_checks.values())
+    if strict_ok and all(bypass_checks.values()):
+        choice = BYPASS
+    elif strict_ok:
+        choice = STRICT
+    else:
+        choice = "INCONCLUSIVE"
+    print(f"SELECT: {choice}" + (" (hold the GPU run)" if choice == "INCONCLUSIVE" else ""))
+    return choice
+
+
+def _sign(x: float) -> int:
+    return 0 if abs(x) < 1e-9 else (1 if x > 0 else -1)
+
+
+def sensitivity(by, sens_by, sens_dir: Path) -> None:
+    """D5: the same contrasts at default simulator timing; any change of sign is reported."""
+    print(f"timing sensitivity: calibrated (this sweep) vs default ({sens_dir})")
+    for name, base, arm in (("strict - FIFO", FIFO, STRICT), ("bypass - strict", STRICT, BYPASS)):
+        cal, dft = contrast(by, base, arm), contrast(sens_by, base, arm)
+        pairs = [("pooled", cal["mean"], dft["mean"])]
+        pairs += [(f"{r:g}/s", cal["per_rate"].get(r, math.nan), dft["per_rate"].get(r, math.nan))
+                  for r in cal["rates"]]
+        for label, x, y in pairs:
+            flag = "" if _sign(x) == _sign(y) else "  SIGN CHANGE: depends on simulator timing"
+            print(f"  {name} {label}: calibrated {x:+.3f}, default {y:+.3f}{flag}")
 
 
 if __name__ == "__main__":
