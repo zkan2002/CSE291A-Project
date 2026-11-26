@@ -40,8 +40,9 @@ restarting llama-server itself. Docker cannot run inside a pod, so llama.cpp is 
 1. **Storage.** Prefer a network volume (Storage → Network Volumes, ~50 GB) in a datacenter that
    has the GPU you want, so everything that must outlive the pod (artifacts, results, unloaded
    cache) lives on it. If no datacenter with a volume has the GPU free (machine B), use the
-   container disk and copy `results/` back to the desktop on a schedule (machine B: every
-   30 minutes); a terminated pod loses its container disk.
+   container disk and copy results back to the desktop on a schedule with
+   `scripts/pull-results.sh` (every 30 minutes by default); a terminated pod loses its
+   container disk.
 2. **Pod**: one GPU of a single model kept for every comparison; the official Runpod PyTorch
    template in a `-devel` variant (it carries `nvcc`); the network volume (if any) attached at
    `/workspace`; on-demand pricing; SSH exposed.
@@ -60,7 +61,11 @@ restarting llama-server itself. Docker cannot run inside a pod, so llama.cpp is 
 4. **Validate** before any sweep: `uv run pytest`, then `uv run pytest -m real_runtime`, then a
    short real grid. On a pod, `uv` is on `PATH`, so drop the `python -m` used on the desktop.
 5. **Sweep** inside `tmux`, writing to the volume:
-   `uv run agentserve sweep configs/phase1-dev.toml --out /workspace/results/phase1`.
+   `bash scripts/sweep-until-done.sh configs/phase1-dev.toml /workspace/results/phase1`,
+   which reruns failed sweep runs and builds the report (see "Crashes and checkpoints" in
+   `docs/sweeps.md`). On a new pod, run the equivalence check against machine B before any
+   comparison with Phase 1 (the tool-delay sweep's `scripts/tool-delay-sweep.sh` does this and
+   stops if it fails).
 
 Keep the pod running until the sweep finishes: a stopped pod may come back on a different
 machine. Results from a different machine are only pooled after the equivalence check below

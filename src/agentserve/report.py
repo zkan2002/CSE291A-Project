@@ -37,7 +37,8 @@ from agentserve.analysis import (Configuration, Estimate, MetricWindow, RunAnaly
 from agentserve.recorder import COLD_START_FILE, KV_FILE, SAMPLES_FILE, TASKS_FILE  # noqa: E402
 from agentserve.sweep import PARTIAL_SUFFIX  # noqa: E402
 
-PARAMS = ("policy", "concurrency", "memory_budget_tokens", "arrival_rate_per_s", "cache_policy")
+PARAMS = ("policy", "concurrency", "memory_budget_tokens", "arrival_rate_per_s", "cache_policy",
+          "tool_delay_median_s")
 
 HEADLINE = (
     ("goodput_tasks_per_min", "goodput /min"),
@@ -110,6 +111,12 @@ def write_report(paths: list[Path], out_dir: Path,
              "Task completion latency vs N", "N (concurrency)", out_dir / "latency_vs_n.png")
     _plot_vs(configs, "concurrency", [("failure_rate", "failed tasks / all agent tasks")],
              "Failure rate vs N", "N (concurrency)", out_dir / "failure_rate_vs_n.png")
+    if "tool_delay_median_s" in _varying(configs):
+        _plot_vs(configs, "tool_delay_median_s",
+                 [("goodput_tasks_per_min", "goodput (tasks/min)"),
+                  ("failure_rate", "failed tasks / all agent tasks")],
+                 "Goodput and failures vs tool delay", "median tool delay (s)",
+                 out_dir / "goodput_vs_tool_delay.png")
     _plot_memory(configs, out_dir / "memory_over_time.png")
     _plot_kv(configs, out_dir / "kv_occupancy_over_time.png")
     _plot_cached(configs, out_dir / "cached_tokens_by_policy.png")
@@ -257,7 +264,8 @@ def _pm(e: Estimate | None) -> str:
 
 def _label(params: dict, keys=PARAMS) -> str:
     names = {"policy": "", "concurrency": "N=", "memory_budget_tokens": "budget=",
-             "arrival_rate_per_s": "rate=", "cache_policy": "cache="}
+             "arrival_rate_per_s": "rate=", "cache_policy": "cache=",
+             "tool_delay_median_s": "delay="}
     return " ".join(f"{names[k]}{params[k]}" for k in keys if params.get(k) is not None)
 
 

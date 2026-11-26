@@ -195,7 +195,7 @@ def test_transient_failures_of_the_unloaded_measurement_are_measured_again(tmp_p
     measured: list[list[int]] = []
 
     def measure(outcomes):
-        def fn(subset):
+        def fn(subset, on_record=None):
             measured.append([t.task_id for t in subset])
             return [unloaded.UnloadedRecord.from_measurement(
                 t.task_id, t.task_class, 1.0, outcomes.get(t.task_id)) for t in subset]
@@ -211,6 +211,45 @@ def test_transient_failures_of_the_unloaded_measurement_are_measured_again(tmp_p
     assert [by_id[t].failure for t in transient] == [None, None]  # it worked this time
     assert by_id[tasks[3].task_id].failure == "exceeds_context"  # from the cache
     assert by_id[tasks[4].task_id].failure == "pool_exhausted"
+
+
+def test_a_crash_during_the_unloaded_measurement_keeps_the_agent_tasks_measured_so_far(
+        tmp_path, monkeypatch):
+    # at long tool delays the unloaded measurement takes tens of minutes, so each
+    # agent task is saved to the cache as soon as it is measured, not at the end
+    from agentserve import unloaded
+    from agentserve.experiment import load_config, run_experiment
+
+    config = load_config(write_config(tmp_path))
+    cache = tmp_path / "cache"
+    real_run, calls = unloaded.Proxy.run, []
+
+    async def crash_on_the_third_agent_task(self, specs):
+        calls.append(specs[0].task_id)
+        if len(calls) == 3:
+            raise RuntimeError("server crashed")
+        return await real_run(self, specs)
+
+    monkeypatch.setattr(unloaded.Proxy, "run", crash_on_the_third_agent_task)
+    with pytest.raises(RuntimeError, match="server crashed"):
+        run_experiment(config, tmp_path / "crashed", unloaded_cache_dir=cache)
+    monkeypatch.setattr(unloaded.Proxy, "run", real_run)
+
+    [path] = cache.iterdir()
+    saved = json.loads(path.read_text())["records"]
+    assert len(saved) == 2
+
+    real_measure, measured = unloaded.measure, []
+
+    def counting_measure(tasks, **kwargs):
+        measured.extend(t.task_id for t in tasks)
+        return real_measure(tasks, **kwargs)
+
+    monkeypatch.setattr(unloaded, "measure", counting_measure)
+    run_experiment(config, tmp_path / "resumed", unloaded_cache_dir=cache)
+
+    every = sorted(u["task_id"] for u in read_jsonl(tmp_path / "resumed" / "unloaded.jsonl"))
+    assert sorted(measured) == every[2:]  # the first two came from the cache
 
 
 def analyze(run_dir: Path, capsys) -> dict[str, float]:

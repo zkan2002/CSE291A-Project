@@ -1,0 +1,50 @@
+# Stage C of the tool-delay sweep: the equivalence check of a new pod against machine B
+# (ADR-0004), run by scripts/tool-delay-sweep.sh before anything else. It repeats machine
+# B's Stage C configuration (task-level FIFO, N = 4, 16k, rate 0.1, resident, 5 seeds), and
+# the launcher then runs
+#   python -m agentserve.equivalence MACHINE_B/runs OUT/stage-c/runs #       --config task_level_fifo-n4-b16384-r0.1-resident
+# and stops unless it reports EQUIVALENT. These runs are only for the check: they are never
+# reported together with machine B's runs of the same configuration and seeds.
+
+[sweep]
+seeds = [1, 2, 3, 4, 5]
+
+[[grid]]
+policy = ["task_level_fifo"]
+concurrency = [4]
+memory_budget = [16384]
+arrival_rate = [0.1]
+cache_policy = ["resident"]
+
+# The base is machine B's (configs/phase1-dev-b.toml) unchanged, so the 1 s runs pool with it.
+[base.run]
+seed = 1
+split = "dev"             # development workloads only
+warmup_s = 60
+duration_s = 540
+
+[base.workload]
+mix = "default"
+arrival_rate_per_s = 0.1
+arrival_mode = "poisson"
+
+[base.policy]
+name = "task_level_fifo"
+concurrency = 4
+
+[base.runtime]
+kind = "llama_server"
+request_timeout_s = 900
+sample_interval_s = 0.1
+
+[base.server]
+binary = "${AGENTSERVE_ARTIFACTS}/llama.cpp/b11606/llama-server"
+model = "${AGENTSERVE_ARTIFACTS}/models/Llama-3.2-3B-Instruct-Q4_K_M.gguf"
+host = "127.0.0.1"
+port = 8094
+memory_budget = 16384
+slots = 4
+gpu_layers = 99
+cache_ram_mib = 8192
+cache_idle_slots = false
+cache_prompt = true

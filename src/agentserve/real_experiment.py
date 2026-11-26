@@ -67,8 +67,8 @@ def run_real_experiment(config: dict[str, Any], run_dir: Path, *,
         stop_server(launches.start("cold_start", run_dir / COLD_START_SERVER_LOG_FILE,
                                    probes=COLD_START_PROBES))
         targets = _unloaded(config, tasks, unloaded_cache_dir,
-                            measure_real=lambda reference, subset: _measure_unloaded(
-                                reference, subset, run_dir, launches))
+                            measure_real=lambda reference, subset, on_record: _measure_unloaded(
+                                reference, subset, run_dir, launches, on_record))
         recorder.unloaded(targets)
         proc = launches.start("experiment", run_dir / SERVER_LOG_FILE, probes=0)
         try:
@@ -77,6 +77,7 @@ def run_real_experiment(config: dict[str, Any], run_dir: Path, *,
             clock = RealClock()
             hard_timeouts = {r.task_id: r.hard_timeout_s for r in targets}
             clock.run(_run(config, server, proc.pid, tasks, recorder, clock, hard_timeouts))
+            require_running(proc, "experiment")
         finally:
             stop_server(proc)
     finally:
@@ -107,6 +108,19 @@ async def _run(config: dict[str, Any], server: ServerConfig, server_pid: int,
             await sampler.stop(sampling)
 
 
+class ServerExited(RuntimeError):
+    """A llama-server exited before the run stopped it: its model requests failed
+    because of the crash, so the run is not a measurement and must not be kept."""
+
+
+def require_running(proc, role: str) -> None:
+    """Raise ``ServerExited`` if ``proc`` (the ``role`` server) has already exited."""
+    code = proc.poll()
+    if code is not None:
+        raise ServerExited(f"the {role} llama-server (pid {proc.pid}) exited with status {code} "
+                           "before the run ended; the run is not a valid measurement")
+
+
 class _Launches:
     """Starts the run's servers, timing each launch and probing it, into ``cold_start.json``."""
 
@@ -131,6 +145,7 @@ class _Launches:
         try:
             for i in range(probes):
                 launch["first_requests"].append(_probe(server, salt=1_000_003 + i))
+            require_running(proc, role)
         except BaseException:
             stop_server(proc)
             raise
@@ -156,17 +171,20 @@ def _probe(server: ServerConfig, salt: int) -> dict[str, Any]:
 
 
 def _measure_unloaded(reference: dict[str, Any], tasks: list[AgentTaskSpec], run_dir: Path,
-                      launches: _Launches) -> list[unloaded.UnloadedRecord]:
+                      launches: _Launches,
+                      on_record: unloaded.OnRecord | None = None) -> list[unloaded.UnloadedRecord]:
     """Unloaded completion times on a fresh server launched from the reference
     config (``config.unloaded_reference``), not the run's own."""
     server = ServerConfig(**reference["server"])
     proc = launches.start("unloaded", run_dir / UNLOADED_SERVER_LOG_FILE,
                           probes=COLD_START_PROBES, server=server)
     try:
-        return unloaded.measure(tasks, clock=RealClock(),
-                                runtime=_ClientPerRequest(server, cfg.request_timeout_s(reference)),
-                                memory_budget_tokens=server.memory_budget, n_slots=server.slots,
-                                pin_slots=True)
+        records = unloaded.measure(tasks, clock=RealClock(),
+                                   runtime=_ClientPerRequest(server, cfg.request_timeout_s(reference)),
+                                   memory_budget_tokens=server.memory_budget, n_slots=server.slots,
+                                   pin_slots=True, on_record=on_record)
+        require_running(proc, "unloaded")
+        return records
     finally:
         stop_server(proc)
 

@@ -20,6 +20,11 @@ by two grids runs once. Axes a grid leaves out keep the base config's value.
   (``--cache-idle-slots``: idle context goes to the host-RAM prompt cache, sized
   by the base config; not pinned) or ``off`` (``--no-cache-prompt`` and no
   host-RAM cache).
+- ``tool_delay``: median tool delay in seconds (``workload.tool_delay_median_s``),
+  for every task class; refused if a class sets its own. At one seed every median
+  draws the same agent tasks with their tool delays scaled, so delays are paired.
+  Only a grid that sets it adds ``-d<median>`` to its sweep runs' names, so the
+  names of sweeps without it are unchanged.
 - ``seeds`` (in ``[sweep]``, or per grid).
 
 ``SWEEP_DIR`` gets ``runs/<sweep-run>/`` (one run directory per complete sweep run),
@@ -54,7 +59,7 @@ import httpx
 from agentserve import config as cfg
 from agentserve.experiment import run_experiment
 
-AXES = ("policy", "concurrency", "memory_budget", "arrival_rate", "cache_policy")
+AXES = ("policy", "concurrency", "memory_budget", "arrival_rate", "cache_policy", "tool_delay")
 RUNS_DIR = "runs"
 PARTIAL_SUFFIX = ".partial"
 SWEEP_FILE = "sweep.json"
@@ -118,9 +123,21 @@ def _sweep_run(base: dict, axes: dict, seed: int, slots: int | str) -> SweepRun:
     cfg.set_slots(c, c["policy"]["concurrency"] if slots == "concurrency" else slots)
     if axes["cache_policy"] is not None:
         cfg.set_cache_policy(c, axes["cache_policy"])
+    delay = ""
+    if axes["tool_delay"] is not None:
+        _set_tool_delay(c["workload"], axes["tool_delay"])
+        delay = f"-d{axes['tool_delay']:g}"
     name = (f"{c['policy']['name']}-n{c['policy']['concurrency']}-b{cfg.memory_budget_tokens(c)}"
-            f"-r{c['workload']['arrival_rate_per_s']:g}-{cfg.cache_policy(c)}-s{seed}")
+            f"-r{c['workload']['arrival_rate_per_s']:g}-{cfg.cache_policy(c)}{delay}-s{seed}")
     return SweepRun(name, c)
+
+
+def _set_tool_delay(workload: dict, median_s: float) -> None:
+    own = [k.get("name") for k in workload.get("classes", []) if "tool_delay_median_s" in k]
+    if own:
+        raise ValueError(f"tool_delay axis: task classes {own} set their own tool_delay_median_s, "
+                         "which the axis would not change")
+    workload["tool_delay_median_s"] = float(median_s)
 
 
 @dataclass

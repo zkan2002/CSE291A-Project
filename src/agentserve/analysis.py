@@ -188,15 +188,24 @@ class Configuration:
 
 def config_params(config: dict) -> dict:
     """The parameters a sweep varies: admission policy, N, memory budget, arrival
-    rate and cache policy (``resident``, ``offload``, ``off``; ``None`` when the
-    config doesn't set one)."""
+    rate, cache policy (``resident``, ``offload``, ``off``; ``None`` when the
+    config doesn't set one) and median tool delay (the one every task class
+    uses, defaults included; ``None`` when classes differ or there is no workload)."""
     return {
         "policy": config.get("policy", {}).get("name"),
         "concurrency": config.get("policy", {}).get("concurrency"),
         "memory_budget_tokens": cfg.memory_budget_tokens(config),
         "arrival_rate_per_s": config.get("workload", {}).get("arrival_rate_per_s"),
         "cache_policy": cfg.cache_policy(config),
+        "tool_delay_median_s": _tool_delay_median_s(config),
     }
+
+
+def _tool_delay_median_s(config: dict) -> float | None:
+    if "workload" not in config:
+        return None
+    medians = {c.tool_delay_median_s for c in WorkloadConfig.from_config(config["workload"]).classes}
+    return medians.pop() if len(medians) == 1 else None
 
 
 def aggregate(runs: list[RunAnalysis]) -> list[Configuration]:
@@ -207,6 +216,14 @@ def aggregate(runs: list[RunAnalysis]) -> list[Configuration]:
     configs = []
     for key, members in groups.items():
         members.sort(key=lambda r: (_seed(r.config) is None, _seed(r.config) or 0))
+        seeds = [_seed(r.config) for r in members]
+        twice = sorted({s for s in seeds if s is not None and seeds.count(s) > 1})
+        if twice:
+            dirs = [str(r.run_dir) for r in members if _seed(r.config) in twice]
+            raise ValueError(
+                f"seed {', '.join(map(str, twice))} of one configuration appears in more than one "
+                f"run ({', '.join(dirs)}); a seed counts once in a confidence interval, so "
+                "report these runs separately (e.g. an equivalence rerun and its original)")
         shared = json.loads(key)
         class_names = sorted({c for r in members for c in r.classes})
         configs.append(Configuration(
@@ -237,7 +254,8 @@ def _config_key(config: dict) -> str:
 
 
 def _sort_key(params: dict) -> tuple:
-    order = ("policy", "cache_policy", "memory_budget_tokens", "arrival_rate_per_s", "concurrency")
+    order = ("policy", "cache_policy", "memory_budget_tokens", "arrival_rate_per_s",
+             "tool_delay_median_s", "concurrency")
     return tuple((params[k] is None, params[k] if params[k] is not None else 0) for k in order)
 
 

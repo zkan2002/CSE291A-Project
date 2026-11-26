@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Callable
@@ -62,12 +63,18 @@ class UnloadedRecord:
                    failure=failure)
 
 
+OnRecord = Callable[["UnloadedRecord"], None]
+
+
 def measure(tasks: list[AgentTaskSpec], *, clock: Clock, runtime: Runtime,
             memory_budget_tokens: int, n_slots: int,
-            pin_slots: bool = True) -> list[UnloadedRecord]:
+            pin_slots: bool = True, on_record: OnRecord | None = None) -> list[UnloadedRecord]:
     """Run each agent task alone on ``runtime``, in task-ID order, on ``clock``,
-    pinned to a slot or not as the cache policy has it (``pin_slots``)."""
+    pinned to a slot or not as the cache policy has it (``pin_slots``).
+    ``on_record`` gets each agent task's record as soon as it is measured, so a
+    crash part-way through loses only the agent task being measured."""
     sink = _TaskSink()
+    records: list[UnloadedRecord] = []
 
     async def main() -> None:
         for spec in sorted(tasks, key=lambda t: t.task_id):
@@ -76,15 +83,18 @@ def measure(tasks: list[AgentTaskSpec], *, clock: Clock, runtime: Runtime,
                           recorder=sink, memory_budget_tokens=memory_budget_tokens,
                           n_slots=n_slots)
             await proxy.run([replace(spec, arrival_s=clock.now())])
+            t = sink.tasks[-1]
+            records.append(UnloadedRecord.from_measurement(
+                t.task_id, t.task_class, t.completed_s - t.arrived_s, t.failure))
+            if on_record is not None:
+                on_record(records[-1])
 
     clock.run(main())
-    return [UnloadedRecord.from_measurement(t.task_id, t.task_class,
-                                            t.completed_s - t.arrived_s, t.failure)
-            for t in sink.tasks]
+    return records
 
 
 def cached(key: dict[str, Any], cache_dir: Path | None, tasks: list[AgentTaskSpec],
-           measure_fn: Callable[[list[AgentTaskSpec]], list[UnloadedRecord]]
+           measure_fn: Callable[[list[AgentTaskSpec], OnRecord], list[UnloadedRecord]]
            ) -> list[UnloadedRecord]:
     """Each agent task's unloaded measurement, cached per agent task in
     ``cache_dir`` under ``key``: the runtime config that determines how fast an
@@ -95,10 +105,13 @@ def cached(key: dict[str, Any], cache_dir: Path | None, tasks: list[AgentTaskSpe
     ``measure_fn`` measures only the rest. Only successes and structural
     failures (the agent task does not fit, even alone) are cached; a transient
     failure (``TRANSIENT_FAILURES``) is returned but measured again next time.
+    ``measure_fn(tasks, on_record)`` passes ``on_record`` each record as it is
+    measured, and each one is written to the cache then (atomically, so a crash
+    leaves the previous file whole): a crashed run keeps what it measured.
     Returns one record per agent task, in task-ID order."""
     tasks = sorted(tasks, key=lambda t: t.task_id)
     if cache_dir is None:
-        return measure_fn(tasks)
+        return measure_fn(tasks, lambda _: None)
     digest = hashlib.sha256(json.dumps(key, sort_keys=True).encode()).hexdigest()[:16]
     path = cache_dir / f"unloaded-{digest}.json"
     known: dict[str, dict] = {}
@@ -109,23 +122,31 @@ def cached(key: dict[str, Any], cache_dir: Path | None, tasks: list[AgentTaskSpe
     digests = {t.task_id: task_digest(t) for t in tasks}
     missing = [t for t in tasks if digests[t.task_id] not in known]
     if missing:
-        measured = {}
-        for r in measure_fn(missing):
-            measured[digests[r.task_id]] = {
-                "digest": digests[r.task_id], "task_class": r.task_class,
-                "unloaded_completion_s": r.unloaded_completion_s, "failure": r.failure}
-        cacheable = {d: r for d, r in measured.items() if r["failure"] not in TRANSIENT_FAILURES}
-        if cacheable:
-            known.update(cacheable)
-            cache_dir.mkdir(parents=True, exist_ok=True)
-            path.write_text(json.dumps({"key": key, "records": list(known.values())},
-                                       indent=1, sort_keys=True) + "\n")
+        measured: dict[str, dict] = {}
+
+        def keep(r: UnloadedRecord) -> None:
+            entry = {"digest": digests[r.task_id], "task_class": r.task_class,
+                     "unloaded_completion_s": r.unloaded_completion_s, "failure": r.failure}
+            measured[entry["digest"]] = entry
+            if entry["failure"] not in TRANSIENT_FAILURES and known.get(entry["digest"]) != entry:
+                known[entry["digest"]] = entry
+                _write_atomically(path, {"key": key, "records": list(known.values())})
+
+        for r in measure_fn(missing, keep):
+            keep(r)  # writes nothing for a record measure_fn already passed to keep
         known = {**known, **measured}
     # Only the measurement is cached; task SLOs and hard timeouts are re-derived.
     return [UnloadedRecord.from_measurement(t.task_id, t.task_class,
                                             known[digests[t.task_id]]["unloaded_completion_s"],
                                             known[digests[t.task_id]]["failure"])
             for t in tasks]
+
+
+def _write_atomically(path: Path, content: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(json.dumps(content, indent=1, sort_keys=True) + "\n")
+    os.replace(tmp, path)
 
 
 def task_digest(spec: AgentTaskSpec) -> str:

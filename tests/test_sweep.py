@@ -13,6 +13,7 @@ from agentserve.cli import main
 from agentserve.experiment import run_experiment
 from agentserve.report import find_run_dirs
 from agentserve.sweep import load_sweep, run_sweep
+from agentserve.workload import WorkloadConfig, generate
 
 SWEEP = """\
 [sweep]
@@ -187,3 +188,145 @@ def test_resuming_with_a_changed_sweep_run_config_is_refused(tmp_path):
 
     with pytest.raises(ValueError, match="differs"):
         run_sweep(changed, out)
+
+
+def test_a_tool_delay_axis_scales_every_tool_delay_and_names_its_sweep_runs(tmp_path):
+    out = tmp_path / "sweep"
+    grid = GRID.replace('policy = ["task_level_fifo", "request_level_fifo"]',
+                        'policy = ["task_level_fifo"]').replace(
+        'concurrency = [2, 4]', 'concurrency = [2]') + "tool_delay = [0.5, 4.0]\n"
+
+    main(["sweep", str(write_sweep(tmp_path, grid)), "--out", str(out)])
+
+    runs = find_run_dirs([out])
+    assert sorted(r.name for r in runs) == sorted(
+        f"task_level_fifo-n2-b16384-r0.5-resident-d{d}-s{s}" for d in ("0.5", "4") for s in (1, 2))
+    by_delay = {c.params["tool_delay_median_s"]: c for c in aggregate([summarize(r) for r in runs])}
+    assert sorted(by_delay) == [0.5, 4.0]
+    assert by_delay[4.0].config["workload"]["tool_delay_median_s"] == 4.0
+    main(["report", str(out), "--out", str(tmp_path / "report")])
+    assert (tmp_path / "report" / "goodput_vs_tool_delay.png").exists()
+
+
+def test_a_sweep_without_a_tool_delay_axis_keeps_its_run_names_and_reports_the_mix_delay(tmp_path):
+    out = tmp_path / "sweep"
+    main(["sweep", str(write_sweep(tmp_path)), "--out", str(out)])
+
+    runs = find_run_dirs([out])
+    assert all("-d" not in r.name.split("-resident")[1] for r in runs)
+    assert {c.params["tool_delay_median_s"] for c in aggregate([summarize(r) for r in runs])} == {1.0}
+
+
+def test_a_tool_delay_axis_is_refused_when_a_task_class_sets_its_own(tmp_path):
+    sweep = load_sweep(write_sweep(tmp_path, GRID + "tool_delay = [4.0]\n"))
+    sweep["base"]["workload"]["classes"][0]["tool_delay_median_s"] = 2.0
+
+    with pytest.raises(ValueError, match="set their own tool_delay_median_s"):
+        run_sweep(sweep, tmp_path / "sweep")
+
+
+def test_tool_delay_medians_pair_the_workloads_one_seed_draws():
+    """At one seed, changing the median keeps every agent task and scales its tool
+    delays by the same factor, so a tool-delay sweep compares the same agent tasks."""
+    def tasks(median):
+        workload = WorkloadConfig.from_config({"mix": "default", "arrival_rate_per_s": 0.1,
+                                               "tool_delay_median_s": median})
+        return generate(workload, duration_s=600, seed=3, split="dev")
+
+    one, four = tasks(1.0), tasks(4.0)
+    assert [(t.arrival_s, t.task_class, len(t.steps)) for t in one] ==         [(t.arrival_s, t.task_class, len(t.steps)) for t in four]
+    pairs = [(a.tool_delay_s, b.tool_delay_s) for x, y in zip(one, four)
+             for a, b in zip(x.steps, y.steps) if a.tool_delay_s]
+    assert pairs and all(b == pytest.approx(4 * a) for a, b in pairs)
+
+
+REAL_BASE = """\
+[sweep]
+seeds = [1]
+
+[[grid]]
+policy = ["task_level_fifo"]
+
+[base.run]
+seed = 1
+warmup_s = 0
+duration_s = 5
+
+[base.workload]
+arrival_rate_per_s = 0.5
+
+[[base.workload.classes]]
+name = "short"
+weight = 1.0
+initial_context_tokens = 100
+output_tokens = 8
+steps = 2
+
+[base.policy]
+name = "task_level_fifo"
+concurrency = 1
+
+[base.runtime]
+kind = "llama_server"
+request_timeout_s = 30
+sample_interval_s = 0.1
+
+[base.server]
+binary = "llama-server"
+model = "model.gguf"
+host = "127.0.0.1"
+port = 18977
+memory_budget = 4096
+slots = 1
+"""
+
+
+@pytest.mark.parametrize("server_dies", [True, False])
+def test_a_run_whose_experiment_server_exited_is_failed_not_promoted(tmp_path, monkeypatch,
+                                                                     server_dies):
+    # a crashed llama-server turns every remaining model request into server_error:
+    # the run is then a record of the crash, not a measurement, and must be rerun
+    import subprocess
+    import sys
+
+    from agentserve import real_experiment, unloaded
+
+    procs = []
+
+    def fake_start_server(server, log_path=None):
+        procs.append(subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"]))
+        return procs[-1]
+
+    def fake_unloaded(reference, tasks, run_dir, launches, on_record=None):
+        return [unloaded.UnloadedRecord.from_measurement(t.task_id, t.task_class, 1.0, None)
+                for t in tasks]
+
+    async def fake_experiment(config, server, server_pid, tasks, recorder, clock, hard_timeouts):
+        if server_dies:
+            procs[-1].kill()
+            procs[-1].wait()
+
+    monkeypatch.setattr(real_experiment, "start_server", fake_start_server)
+    monkeypatch.setattr(real_experiment, "collect_run_metadata", lambda server: {})
+    monkeypatch.setattr(real_experiment, "_probe", lambda server, salt: {})
+    monkeypatch.setattr(real_experiment, "_measure_unloaded", fake_unloaded)
+    monkeypatch.setattr(real_experiment, "_run", fake_experiment)
+    sweep = tmp_path / "sweep.toml"
+    sweep.write_text(REAL_BASE)
+    out = tmp_path / "sweep"
+
+    try:
+        status = main(["sweep", str(sweep), "--out", str(out)])
+    finally:
+        for p in procs:
+            p.kill()
+
+    [entry] = read_jsonl(out / "sweep.jsonl")
+    runs = sorted(p.name for p in (out / "runs").iterdir())
+    if server_dies:
+        assert status == 1 and entry["status"] == "failed"
+        assert "exited" in entry["error"]
+        assert runs == ["task_level_fifo-n1-b4096-r0.5-resident-s1.partial"]
+    else:
+        assert status == 0 and entry["status"] == "complete"
+        assert runs == ["task_level_fifo-n1-b4096-r0.5-resident-s1"]

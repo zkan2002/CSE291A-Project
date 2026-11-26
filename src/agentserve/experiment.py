@@ -81,8 +81,8 @@ def _unloaded(config: dict[str, Any], tasks, cache_dir: Path | None,
     the reference runtime config (``config.unloaded_reference``): the same for
     every admission policy, cache policy and memory budget. Cached per agent task
     and reference config (``unloaded.cached``); the slot count is not part of the
-    key. A real run passes ``measure_real(reference, tasks)``, which measures on a
-    fresh llama-server launched from the reference config."""
+    key. A real run passes ``measure_real(reference, tasks, on_record)``, which
+    measures on a fresh llama-server launched from the reference config."""
     reference = cfg.unloaded_reference(config)
     key = {"runtime": {k: v for k, v in reference["runtime"].items()
                        if k not in ("n_slots", "sample_interval_s")}}
@@ -90,13 +90,14 @@ def _unloaded(config: dict[str, Any], tasks, cache_dir: Path | None,
         key["server"] = {k: v for k, v in reference["server"].items()
                          if k not in ("host", "port", "slots")}
 
-    def measure(subset) -> list[unloaded.UnloadedRecord]:
+    def measure(subset, on_record) -> list[unloaded.UnloadedRecord]:
         if measure_real is not None:
-            return measure_real(reference, subset)
+            return measure_real(reference, subset, on_record)
         clock = VirtualClock()
         runtime = simulated_runtime(clock, reference["runtime"])
         return unloaded.measure(subset, clock=clock, runtime=runtime,
                                 memory_budget_tokens=cfg.memory_budget_tokens(reference),
-                                n_slots=cfg.slots(reference), pin_slots=True)
+                                n_slots=cfg.slots(reference), pin_slots=True,
+                                on_record=on_record)
 
     return unloaded.cached(key, cache_dir, tasks, measure)

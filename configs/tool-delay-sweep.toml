@@ -1,0 +1,126 @@
+# Tool-delay sweep on development workloads: the Phase 1 limitation (tool delay fixed at a
+# 1 s median) that could overturn the offload and idle-context-eviction conclusions, and a
+# check on Phase 2's footprint-based admission, which counts only in-flight model requests
+# while resident retained context also sits in the KV pool during tool delays.
+#
+# Launch it with scripts/tool-delay-sweep.sh (in tmux on the pod), not on its own: the script
+# first runs configs/tool-delay-stage-c.toml and stops unless the pod is equivalent to
+# machine B, then runs this sweep, then reports it with exactly the matched machine-B runs.
+#   bash scripts/tool-delay-sweep.sh /workspace/results/phase1-dev-b /workspace/results/tool-delay
+# and, on the desktop if the pod has no network volume (copies complete runs every 30 min):
+#   bash scripts/pull-results.sh 'root@HOST -p PORT -i ~/.ssh/KEY' #       /workspace/results/tool-delay results/tool-delay
+#
+# Fixed: the 16k budget, rate 0.05 (where KV-pool exhaustion was the binding limit in
+# Phase 1), each baseline at its Phase 1 best N at 16k (task-level FIFO N = 4,
+# request-level FIFO N = 8), resident vs offload, 5 seeds, sigma 0.5. Swept: the median tool
+# delay over 0.25, 4 and 10 s. The 1 s point is not rerun: it is machine B's Stage A2 (resident)
+# and Stage B.1 (offload) runs at rate 0.05 (these grids without their tool_delay axis: 20
+# runs), which share this base config; the launcher reports only those 20 alongside this
+# sweep, never the whole machine-B directory. At one seed every median draws the same agent tasks with their
+# tool delays scaled (docs/sweeps.md), so delays are paired comparisons.
+#
+# Reading it: the task SLO is 3x unloaded completion time, which includes tool delays, so
+# longer delays loosen the SLO and goodput alone overstates how well a configuration copes.
+# Compare failure causes (pool_exhausted vs timeout), peak admitted KV tokens, host RAM and
+# cached fraction too. At a fixed rate, longer delays also keep more agent tasks alive at once
+# (Little's law); that is the effect under test, not a confound.
+#
+# Grids run in order, longest delay first, so a cut-short sweep still has complete
+# resident-vs-offload comparisons for both baselines at the delays that matter most.
+# Cut the 0.25 s grids first if time runs short, never seeds.
+#
+# Estimated wall clock (~15 h; ~12 h without 0.25 s). From machine B, a run at rate 0.05 takes
+# ~9.3 min at 1 s. Unloaded times are measured one agent task at a time through real tool
+# delays: about 160 x median seconds per seed, shared by the 4 runs of that seed and delay
+# (unloaded-cache). Longer delays also lengthen the drain.
+#   0.25 s: 20 runs x ~9 min                        ~3.0 h
+#   4 s:    20 runs x ~11 min + 5 seeds x ~11 min   ~4.6 h
+#   10 s:   20 runs x ~14 min + 5 seeds x ~27 min   ~6.9 h
+#   Stage C (tool-delay-stage-c.toml, new pod only): 5 runs x ~10 min   ~0.8 h
+
+[sweep]
+seeds = [1, 2, 3, 4, 5]
+
+# ---------------------------------------------------------------- 10 s median
+[[grid]]
+policy = ["task_level_fifo"]
+concurrency = [4]
+memory_budget = [16384]
+arrival_rate = [0.05]
+cache_policy = ["resident", "offload"]
+tool_delay = [10.0]
+
+[[grid]]
+policy = ["request_level_fifo"]
+concurrency = [8]
+memory_budget = [16384]
+arrival_rate = [0.05]
+cache_policy = ["resident", "offload"]
+tool_delay = [10.0]
+
+# ---------------------------------------------------------------- 4 s median
+[[grid]]
+policy = ["task_level_fifo"]
+concurrency = [4]
+memory_budget = [16384]
+arrival_rate = [0.05]
+cache_policy = ["resident", "offload"]
+tool_delay = [4.0]
+
+[[grid]]
+policy = ["request_level_fifo"]
+concurrency = [8]
+memory_budget = [16384]
+arrival_rate = [0.05]
+cache_policy = ["resident", "offload"]
+tool_delay = [4.0]
+
+# ---------------------------------------------------------------- 0.25 s median (cut first)
+[[grid]]
+policy = ["task_level_fifo"]
+concurrency = [4]
+memory_budget = [16384]
+arrival_rate = [0.05]
+cache_policy = ["resident", "offload"]
+tool_delay = [0.25]
+
+[[grid]]
+policy = ["request_level_fifo"]
+concurrency = [8]
+memory_budget = [16384]
+arrival_rate = [0.05]
+cache_policy = ["resident", "offload"]
+tool_delay = [0.25]
+
+# The base is machine B's (configs/phase1-dev-b.toml) unchanged, so the 1 s runs pool with it.
+[base.run]
+seed = 1
+split = "dev"             # development workloads only
+warmup_s = 60
+duration_s = 540
+
+[base.workload]
+mix = "default"
+arrival_rate_per_s = 0.1
+arrival_mode = "poisson"
+
+[base.policy]
+name = "task_level_fifo"
+concurrency = 4
+
+[base.runtime]
+kind = "llama_server"
+request_timeout_s = 900
+sample_interval_s = 0.1
+
+[base.server]
+binary = "${AGENTSERVE_ARTIFACTS}/llama.cpp/b11606/llama-server"
+model = "${AGENTSERVE_ARTIFACTS}/models/Llama-3.2-3B-Instruct-Q4_K_M.gguf"
+host = "127.0.0.1"
+port = 8094
+memory_budget = 16384
+slots = 4
+gpu_layers = 99
+cache_ram_mib = 8192
+cache_idle_slots = false
+cache_prompt = true

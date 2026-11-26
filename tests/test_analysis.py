@@ -551,3 +551,14 @@ def test_configurations_are_labelled_with_their_cache_policy(tmp_path, tables, e
     [config] = aggregate([summarize(run_dir)])
 
     assert config.params["cache_policy"] == expected
+
+
+def test_two_runs_of_one_configuration_and_seed_are_refused_not_counted_twice(tmp_path):
+    # e.g. an equivalence-check rerun on a new machine reported together with the
+    # original machine's runs: the same seed twice would shrink the CI spuriously
+    write_seed_run(tmp_path / "machine-b" / "n4-s1", 1, 2)
+    write_seed_run(tmp_path / "machine-c" / "n4-s1", 1, 3)
+    write_seed_run(tmp_path / "machine-c" / "n4-s2", 2, 3)
+
+    with pytest.raises(ValueError, match="seed 1"):
+        aggregate([summarize(d) for d in sorted(tmp_path.glob("*/*"))])
