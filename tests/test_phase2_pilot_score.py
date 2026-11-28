@@ -97,3 +97,69 @@ def test_sensitivity_flags_a_sign_change(capsys):
     assert ("bypass - strict pooled: primary +0.325, default-timing -0.325  "
             "SIGN CHANGE: depends on default-timing") in out
     assert "strict - FIFO pooled: primary +0.325, default-timing +0.325\n" in out
+
+
+# --- the strict-only re-screen (issue #18, docs/research/phase2-strict-pilot-plan.md) ------------
+
+N30 = list(range(6, 36))
+
+
+def _by_seeds(arms: dict[str, dict[float, list[float]]], seeds=N30):
+    """by[(arm, rate)][seed] with the given goodputs on the given seeds."""
+    return {(f"{name}(N=8)", rate): {s: {"goodput": g, "long_done": 0} for s, g in zip(seeds, gs)}
+            for name, rates in arms.items() for rate, gs in rates.items()}
+
+
+FIFO30 = {r: [1.0 + 0.125 * (i % 7) for i in range(30)] for r in RATES}
+
+
+def _strict30(deltas):
+    return {r: [g + d for g, d in zip(FIFO30[r], deltas[r])] for r in RATES}
+
+
+def test_t_critical_values_beyond_nine_df_are_exact():
+    assert score._T95[29] == pytest.approx(2.045, abs=5e-4)
+    assert score._T95[19] == pytest.approx(2.093, abs=5e-4)
+    assert all(score._T95[df] > 1.96 for df in range(1, 61))
+
+
+def test_strict_only_qualifies():
+    gain = {r: [0.25 if i % 3 else 0.0 for i in range(30)] for r in RATES}
+    by = _by_seeds({score.FIFO: FIFO30, score.STRICT: _strict30(gain)})
+    assert score.select_strict(by, incomplete=False, n_seeds=30) == score.STRICT
+
+
+def test_strict_only_ci_including_zero_is_inconclusive():
+    noisy = {r: [0.875 if i % 2 else -0.75 for i in range(30)] for r in RATES}
+    by = _by_seeds({score.FIFO: FIFO30, score.STRICT: _strict30(noisy)})
+    c = score.contrast(by, score.FIFO, score.STRICT)
+    assert c["n"] == 30 and c["mean"] > 0 and c["lo"] < 0
+    assert score.select_strict(by, incomplete=False, n_seeds=30) == "INCONCLUSIVE"
+
+
+def test_strict_only_negative_rate_is_inconclusive():
+    mixed = {0.025: [-0.125] * 30, 0.05: [1.0] * 30}
+    by = _by_seeds({score.FIFO: FIFO30, score.STRICT: _strict30(mixed)})
+    assert score.contrast(by, score.FIFO, score.STRICT)["lo"] > 0
+    assert score.select_strict(by, incomplete=False, n_seeds=30) == "INCONCLUSIVE"
+
+
+def test_strict_only_missing_seed_is_refused():
+    gain = {r: [0.5] * 30 for r in RATES}
+    by = _by_seeds({score.FIFO: FIFO30, score.STRICT: _strict30(gain)})
+    del by[(f"{score.STRICT}(N=8)", 0.05)][35]
+    assert score.select_strict(by, incomplete=False, n_seeds=30) == "REFUSED"
+    full = _by_seeds({score.FIFO: FIFO30, score.STRICT: _strict30(gain)})
+    assert score.select_strict(full, incomplete=True, n_seeds=30) == "REFUSED"
+    assert score.select_strict(full, incomplete=False, n_seeds=35) == "REFUSED"
+
+
+def test_strict_only_sensitivity_skips_the_absent_bypass_contrast(capsys):
+    gain = {r: [0.25] * 30 for r in RATES}
+    neg = {r: [-0.25] * 30 for r in RATES}
+    cal = _by_seeds({score.FIFO: FIFO30, score.STRICT: _strict30(gain)})
+    d10 = _by_seeds({score.FIFO: FIFO30, score.STRICT: _strict30(neg)})
+    score.sensitivity(cal, d10, "delay-10s")
+    out = capsys.readouterr().out
+    assert "bypass" not in out and "nan" not in out
+    assert "strict - FIFO pooled: primary +0.250, delay-10s -0.250  SIGN CHANGE: depends on delay-10s" in out
