@@ -92,7 +92,8 @@ def test_sensitivity_flags_a_sign_change(capsys):
     cal = _by({score.FIFO: FIFO_GOODPUT, score.STRICT: STRICT, score.BYPASS: _shift(STRICT, GAIN)})
     neg = {r: [-g for g in GAIN[r]] for r in RATES}
     dft = _by({score.FIFO: FIFO_GOODPUT, score.STRICT: STRICT, score.BYPASS: _shift(STRICT, neg)})
-    score.sensitivity(cal, dft, Path("default"))
+    score.sensitivity(cal, dft, "default-timing")
     out = capsys.readouterr().out
-    assert "bypass - strict pooled: calibrated +0.325, default -0.325  SIGN CHANGE" in out
-    assert "strict - FIFO pooled: calibrated +0.325, default +0.325\n" in out
+    assert ("bypass - strict pooled: primary +0.325, default-timing -0.325  "
+            "SIGN CHANGE: depends on default-timing") in out
+    assert "strict - FIFO pooled: primary +0.325, default-timing +0.325\n" in out

@@ -2,9 +2,11 @@
 
 Kickoff plan, 2026-11-26. Companion to [`phase2-techniques.md`](phase2-techniques.md)
 (primary-source technique comparison). Terms follow [`GLOSSARY.md`](../../GLOSSARY.md).
-Status: **designed, gated, not yet run**; arms B and C are not implemented. Decisions D1–D5 were
-settled on 2026-11-26 ([§8](#8-decisions-settled-2026-11-26),
-[ADR-0005](../adr/0005-footprint-admission-and-bounded-bypass.md)).
+Status: **designed, gated, not yet run**; arms B and C are not implemented.
+- **D1–D5** were settled on 2026-11-26 ([ADR-0005](../adr/0005-footprint-admission-and-bounded-bypass.md)).
+- **D6–D7** were settled on 2026-11-27 after the tool-delay sweep
+  ([`tool-delay-review.md`](tool-delay-review.md)).
+- All are listed in [§8](#8-decisions-d1d5-settled-2026-11-26-d6d7-2026-11-27-after-the-tool-delay-sweep).
 
 ## 1. Question
 
@@ -102,8 +104,18 @@ Facts that bound what the pilot can show:
   (exact `n_predict`), tool delays (1 s median, σ 0.5), budget (16k), cache policy (resident),
   SLO (3× unloaded time on the reference runtime: 32k, resident, measured once per task and
   shared by all arms via `unloaded-cache/`), hard timeout (10×), simulator timing (calibrated).
-- **Sensitivity (cheap, optional).** The same 30 runs at default simulator timing. Report
-  conclusions only where the sign of each contrast agrees across the two timings.
+- **Sensitivity copies (run every time, never used for selection).** The same 30 runs under one
+  changed condition each.
+  - **Default timing (D5):** the simulator's default timing instead of the calibrated one.
+  - **10 s median tool delay (D6):** calibrated timing.
+    - *Why this delay:* the tool-delay sweep (#12, `tool-delay-review.md`) found 0.25 s and 4 s
+      indistinguishable from 1 s. At 10 s, the GPU control's pool failures rose from 41 to
+      60/126 and long-task completions fell to 3/37.
+    - *Simulator fidelity:* the calibrated simulator reproduced that control (53/126, 2/37;
+      review §3a).
+
+  A contrast whose sign differs between the primary sweep and a copy is reported as depending on
+  that condition.
 - **Held out.** Every run uses `split = "dev"`, and the scorer exits on any other split.
   Evaluation seeds and the held-out mix are not touched until the GPU evaluation of the selected
   policy.
@@ -116,12 +128,24 @@ autoresearch scope):
 - **Primary:** mean SLO-goodput (agent tasks completed within their task SLO per minute of the
   8-min window), per arm over its 10 matched runs. Also per rate.
 - **Contrasts:** per-seed paired differences vs the control, labelled `tie` / `REGRESSION`,
-  each with its mean and t-based 95% CI (n = 5 per rate, n = 10 pooled). Compute B − A and
-  C − B from the per-seed tables.
+  each with its mean and t-based 95% CI (n = 5 per rate). The pooled B − A and C − B use the
+  five seed averages of the two rates' differences (§6).
 - **Secondary, per run:** pool failures, timeouts, other failures; long-task completion
   (`*-long_out-many_steps` classes: completed / arrived); long-task mean wait (admission minus
-  arrival, per model request); mean queueing; overtakes. From `agentserve report`, also
-  `cached_token_fraction` and completion-latency p50/p95, which cover completed tasks only.
+  arrival, per model request); mean queueing; overtakes.
+- **The cost of D1, per run and per delay:**
+  - `cached_token_fraction`;
+  - **retained context lost**: successful step ≥ 1 model requests whose cached tokens fall
+    short of the previous step's prompt + output − 64 (the survey's P3.1 definition, as in
+    `tool-delay-review.md`).
+
+  The 1 s sweep and the 10 s copy both report them. On the GPU control the lost share rose from
+  0/446 at 1 s to 44/352 at 10 s. The in-flight-only gate admits into memory that the runtime
+  must purge, so B may raise it further.
+- **Long-task counts, not only rates.** At 10 s only 2–8 of 37 long agent tasks complete per
+  arm, so the scorer prints completed / arrived counts. The report must give the counts behind
+  every long-task comparison.
+- From `agentserve report`: completion-latency p50/p95, which cover completed tasks only.
 - **Accounting:** every measured agent task is exactly one of within SLO, late, or failed. The
   scorer asserts `tasks = within + late + failed` per run. It lists missing sweep runs and
   failed or interrupted attempts, and exits 1 if there are any, so a partial comparison is never
@@ -154,10 +178,13 @@ evaluation. `scripts/phase2_pilot_score.py --select` applies the rule and prints
 - **Incomplete pilot.** If any arm lacks five complete seeds at both rates, selection is refused.
 - **Nothing dropped.** Ties, regressions, failed and missing runs are reported in full, whatever
   is selected.
-- **Timing sensitivity (D5).** The same contrasts are recomputed at default simulator timing
-  (`--sensitivity`). Every pooled or per-rate contrast whose sign differs between the two timings
-  is printed as `SIGN CHANGE` and must be reported as depending on simulator timing. Default
-  timing never enters the selection.
+- **Sensitivity (D5, D6).** The same contrasts are recomputed for each copy:
+  `--sensitivity default-timing=DIR` and `--sensitivity delay-10s=DIR`.
+  - Every pooled or per-rate contrast whose sign differs from the primary sweep is printed as
+    `SIGN CHANGE: depends on <label>`, and must be reported that way.
+  - Neither copy enters the selection.
+  - The 10 s long-task counts are reported, not tested: they are too few for the inequality to
+    carry weight.
 
 ## 7. Commands
 
@@ -174,17 +201,22 @@ From a clean worktree on a branch off `main`:
    - B ≡ A whenever nothing is blocked.
 
    Commit.
-2. Benchmark (the whole pilot; about 1 minute on the simulator):
+2. Benchmark (the whole pilot; a few minutes on the simulator):
 
    ```sh
    bash scripts/phase2-sim-pilot.sh results/phase2-sim-pilot/run1
    ```
 
-   This runs the pressure gate, then the 30 sweep runs of `configs/phase2-sim-pilot.toml`
-   (calibrated timing), then the same 30 at default timing
-   (`configs/phase2-sim-pilot-default-timing.toml`). Last, it writes `score.txt` (per-seed
-   tables, `SELECT:` line and timing sign check), `score-default-timing.txt` and the
-   `agentserve report`. It refuses an existing output directory.
+   - **Runs:** the pressure gate, then 30 sweep runs each of:
+     - `configs/phase2-sim-pilot.toml` (calibrated timing, 1 s; used for selection);
+     - `configs/phase2-sim-pilot-default-timing.toml` (D5);
+     - `configs/phase2-sim-pilot-delay10.toml` (D6).
+   - **Writes:**
+     - `score.txt`: per-seed tables, the `SELECT:` line and both sign checks;
+     - `score-default-timing.txt` and `score-delay10.txt`: the full per-seed tables of the
+       copies;
+     - the `agentserve report`.
+   - **Output directory:** it refuses one that already exists.
    Exit 0 means every run completed and was scored; 2 means the gate failed; 1 means some sweep
    run failed or is missing (listed).
 3. Optional `/autoresearch` wrapper: [`phase2-autoresearch.json`](phase2-autoresearch.json).
@@ -203,12 +235,16 @@ From a clean worktree on a branch off `main`:
    `discard`. The selection is made by §6 from `score.txt`. Autoresearch adds only a bounded,
    append-only log here, and step 2 alone is sufficient.
 
-Not in this pilot: the GPU evaluation (only the selected policy, on held-out evaluation seeds and
-mix, after a sustained-capacity measurement and the machine equivalence check), and the
-long-delay resident vs offload comparison, which stays open until the tool-delay sweep (PR #12)
-reports.
+**Not in this pilot: the GPU evaluation.** It covers only the selected policy, and runs on held-out
+evaluation seeds and mix. A sustained-capacity measurement and the machine equivalence check come
+first. Its grid includes the 10 s median tool delay beside 1 s (D6).
 
-## 8. Decisions (settled 2026-11-26)
+**Resident vs offload is closed (D7).** The tool-delay sweep found no detectable difference at
+any delay, for either baseline. Every paired goodput CI includes 0, and 3–5 of 5 seeds tie
+exactly. Offload used 1.3–3.3 GB more host RAM. Resident is therefore the fixed cache policy
+that Phase 2 compares against.
+
+## 8. Decisions (D1–D5 settled 2026-11-26; D6–D7 2026-11-27, after the tool-delay sweep)
 
 | | Decision | Settled |
 | --- | --- | --- |
@@ -217,3 +253,5 @@ reports.
 | D3 | Which later request bypasses | The first later request, in arrival order, that fits. Smallest-first would introduce a second scheduling policy. |
 | D4 | Selection rule | §6: strict qualifies on a pooled CI above 0 and no negative rate; bypass also needs ≥ 0.125 tasks/min over strict, the same CI and per-rate checks, and long-task completion preserved at each rate. If neither qualifies, hold the GPU run and treat the pilot as inconclusive. |
 | D5 | Simulator timing | Calibrated timing for selection (at 0.025/s the calibrated FIFO control loses 13/56 agent tasks to pool failures, against 12/56 on machine B and 4/56 at default timing). Default timing is a sensitivity check; any sign change is reported as depending on timing. |
+| D6 | Tool delay | 1 s for selection, as pre-registered. A 10 s copy of the pilot is a sensitivity check with a sign check. It is the only swept delay that changed outcomes on the GPU, and the calibrated simulator reproduces it. 10 s also joins the GPU evaluation. 0.25 s and 4 s add nothing detectable. D1 still holds at every delay: 0 of 164 GPU aborts had in-flight footprint under budget. |
+| D7 | Fixed cache policy | Resident. The long-delay resident vs offload comparison is closed as "no detectable difference with 5 seeds" (`tool-delay-review.md` §2.4). |

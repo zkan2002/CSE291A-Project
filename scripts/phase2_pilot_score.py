@@ -54,6 +54,7 @@ def score_run(run_dir: Path) -> dict:
         sys.exit(f"refusing {run_dir}: split={a.config['run'].get('split')!r}, the pilot uses dev seeds only")
     m = a.metrics
     tasks = [t for t in read_jsonl(run_dir / "tasks.jsonl") if a.window.contains(t["arrived_s"])]
+    measured = {t["task_id"] for t in tasks}
     slos = {r["task_id"]: r["slo_s"] for r in read_jsonl(run_dir / "unloaded.jsonl")}
     within = sum(1 for t in tasks if t["failure"] is None
                  and t["completed_s"] - t["arrived_s"] <= slos.get(t["task_id"], -1))
@@ -77,7 +78,16 @@ def score_run(run_dir: Path) -> dict:
                 if q_left > r["admitted_s"]:
                     overtakes += 1
                     break
+    # retained context lost (P3.1): a successful step >= 1 model request of a measured agent task
+    # whose cached tokens fall short of the previous successful step's prompt + output - 64
+    lost = later = 0
+    for (tid, step), q in reqs.items():
+        p = reqs.get((tid, step - 1))
+        if tid in measured and step >= 1 and p and q["error"] is None and p["error"] is None:
+            later += 1
+            lost += (q["n_cached_tokens"] or 0) < p["n_prompt_tokens"] + p["n_output_tokens"] - 64
     return {
+        "lost_ctx": lost, "later_steps": later, "cached_fraction": m["cached_token_fraction"],
         "overtakes": overtakes,
         "arm": _arm(a.config), "rate": a.config["workload"]["arrival_rate_per_s"],
         "seed": a.config["run"]["seed"], "goodput": m["goodput_tasks_per_min"],
@@ -102,8 +112,9 @@ def main() -> int:
                          "failure on >= 2 of its seeds and a pool-failure rate >= 5%% of its agent tasks")
     ap.add_argument("--select", action="store_true",
                     help="apply the pre-registered selection rule (D4) and print SELECT: <arm>|INCONCLUSIVE")
-    ap.add_argument("--sensitivity", type=Path, metavar="SWEEP_DIR", default=None,
-                    help="the same pilot at default simulator timing: report each contrast's sign in both (D5)")
+    ap.add_argument("--sensitivity", action="append", default=[], metavar="LABEL=SWEEP_DIR",
+                    help="the same pilot under a changed condition (D5 'default-timing', D6 'delay-10s'): "
+                         "report each contrast's sign in both; repeatable; never used for selection")
     args = ap.parse_args()
     if args.print_primary:
         rows = [score_run(d) for d in sorted((args.sweep_dir / "runs").iterdir())
@@ -139,7 +150,7 @@ def main() -> int:
     for (arm, rate), seeds in sorted(by.items(), key=lambda kv: (kv[0][1], kv[0][0])):
         ctrl = controls.get(rate, {})
         print(f"\n== {arm} @ {rate:g} tasks/s")
-        print("seed  goodput  d_vs_ctrl  tasks=within+late+failed  pool  timeout  long_done/long  long_wait_s  queue_s  overtakes")
+        print("seed  goodput  d_vs_ctrl  tasks=within+late+failed  pool  timeout  long_done/long  long_wait_s  queue_s  overtakes  cached  lost_ctx/later")
         diffs = []
         for seed in sorted(seeds):
             r = seeds[seed]
@@ -150,14 +161,19 @@ def main() -> int:
             tag = "" if math.isnan(d) else (" tie" if abs(d) < 1e-9 else (" REGRESSION" if d < 0 else ""))
             print(f"{seed:>4}  {r['goodput']:7.3f}  {d:+9.3f}{tag:<11}  {r['tasks']:>5}={r['within']}+{r['late']}+{r['failed']}"
                   f"  {r['pool']:>4}  {r['timeout']:>7}  {r['long_done']:>4}/{r['long_tasks']:<4}"
-                  f"  {r['long_wait_mean_s']:11.2f}  {r['queue_mean_s']:7.2f}  {r['overtakes']:>9}")
+                  f"  {r['long_wait_mean_s']:11.2f}  {r['queue_mean_s']:7.2f}  {r['overtakes']:>9}"
+                  f"  {r['cached_fraction']:6.3f}  {r['lost_ctx']:>4}/{r['later_steps']:<4}")
         mean, hw = _ci([r["goodput"] for r in seeds.values()])
         dmean, dhw = _ci(diffs)
         n_reg = sum(d < -1e-9 for d in diffs)
         n_tie = sum(abs(d) < 1e-9 for d in diffs)
+        rs = seeds.values()
         print(f"mean goodput {mean:.3f} +/- {hw:.3f}; paired diff vs control {dmean:+.3f} +/- {dhw:.3f} "
               f"(n={len(diffs)}, ties={n_tie}, regressions={n_reg}); "
-              f"pool={sum(r['pool'] for r in seeds.values())} timeout={sum(r['timeout'] for r in seeds.values())}")
+              f"pool={sum(r['pool'] for r in rs)} timeout={sum(r['timeout'] for r in rs)}; "
+              f"long tasks completed {sum(r['long_done'] for r in rs)}/{sum(r['long_tasks'] for r in rs)}; "
+              f"retained context lost {sum(r['lost_ctx'] for r in rs)}/{sum(r['later_steps'] for r in rs)}; "
+              f"mean cached fraction {statistics.fmean(r['cached_fraction'] for r in rs):.3f}")
         grand[arm] += [r["goodput"] for r in seeds.values()]
         key = arm.split("(")[0]
         print(f"METRIC goodput_{key}_r{rate:g}={mean:.4f}")
@@ -170,10 +186,15 @@ def main() -> int:
     if args.select:
         print()
         select(by, incomplete)
-    if args.sensitivity:
+    for spec in args.sensitivity:
+        label, sep, sens_dir = spec.partition("=")
+        if not sep:
+            sys.exit(f"--sensitivity {spec!r}: expected LABEL=SWEEP_DIR")
         print()
-        sens_by, *_, s_missing, s_bad = load(args.sensitivity)
-        sensitivity(by, sens_by, args.sensitivity)
+        sens_by, *_, s_missing, s_bad = load(Path(sens_dir))
+        if s_missing or s_bad:
+            print(f"sensitivity {label}: INCOMPLETE ({len(s_missing)} missing, {len(s_bad)} failed attempts)")
+        sensitivity(by, sens_by, label)
         incomplete |= bool(s_missing or s_bad)
     return 1 if incomplete else 0
 
@@ -263,17 +284,18 @@ def _sign(x: float) -> int:
     return 0 if abs(x) < 1e-9 else (1 if x > 0 else -1)
 
 
-def sensitivity(by, sens_by, sens_dir: Path) -> None:
-    """D5: the same contrasts at default simulator timing; any change of sign is reported."""
-    print(f"timing sensitivity: calibrated (this sweep) vs default ({sens_dir})")
+def sensitivity(by, sens_by, label: str) -> None:
+    """D5/D6: the same contrasts under a changed condition (``label``); any change of sign is
+    reported as a dependence on that condition."""
+    print(f"sensitivity {label}: primary (this sweep) vs {label}")
     for name, base, arm in (("strict - FIFO", FIFO, STRICT), ("bypass - strict", STRICT, BYPASS)):
         cal, dft = contrast(by, base, arm), contrast(sens_by, base, arm)
         pairs = [("pooled", cal["mean"], dft["mean"])]
         pairs += [(f"{r:g}/s", cal["per_rate"].get(r, math.nan), dft["per_rate"].get(r, math.nan))
                   for r in cal["rates"]]
-        for label, x, y in pairs:
-            flag = "" if _sign(x) == _sign(y) else "  SIGN CHANGE: depends on simulator timing"
-            print(f"  {name} {label}: calibrated {x:+.3f}, default {y:+.3f}{flag}")
+        for where, x, y in pairs:
+            flag = "" if _sign(x) == _sign(y) else f"  SIGN CHANGE: depends on {label}"
+            print(f"  {name} {where}: primary {x:+.3f}, {label} {y:+.3f}{flag}")
 
 
 if __name__ == "__main__":
