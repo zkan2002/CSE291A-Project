@@ -1,0 +1,54 @@
+# Phase 2 strict-only re-screen (issue #18, docs/research/phase2-strict-pilot-plan.md): strict
+# footprint admission vs request-level FIFO on 30 fresh development workloads (dev seeds 6-35).
+# Run it through scripts/phase2-strict-pilot.sh. It is identical to the #15 pilot config of the
+# same role except for the seeds (6-35, not 1-5) and the arms (A and B only; no bypass).
+#
+# Arms (both N = 8 on 8 slots, the same id_slot pinning):
+#   A request_level_fifo     the matched control: Phase 1's best fixed N at 16k
+#   B footprint_fifo         A + footprint gate: hold the head while in-flight footprint
+#                            (prompt + n_predict of running model requests) + its own would
+#                            exceed the memory budget; nothing passes it (strict FIFO)
+#
+# Fixed: 16k budget, 8 slots, resident caching, default mix, output lengths (n_predict exact),
+# task SLO = 3x unloaded time on the reference runtime, hard timeout 10x, Phase 1 run protocol.
+# Never set split = "eval" here: evaluation seeds stay held out.
+# The primary sweep, used for selection: calibrated timing, 1 s median tool delay.
+
+[sweep]
+seeds = [6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35]
+slots = 8
+
+[[grid]]
+policy = ["request_level_fifo", "footprint_fifo"]
+concurrency = [8]
+memory_budget = [16384]
+arrival_rate = [0.025, 0.05]
+cache_policy = ["resident"]
+
+[base.run]
+seed = 1
+split = "dev"             # development workloads only; never "eval" in the pilot
+warmup_s = 60
+duration_s = 540
+
+[base.workload]
+mix = "default"
+arrival_rate_per_s = 0.05
+arrival_mode = "poisson"
+tool_result_tokens = 200
+tool_delay_median_s = 1.0
+tool_delay_sigma = 0.5
+
+[base.policy]
+name = "request_level_fifo"
+concurrency = 8
+
+[base.runtime]
+kind = "simulated"
+n_slots = 8
+memory_budget_tokens = 16384
+prompt_token_s = 0.00048       # calibrated: median prefill s per uncached token, machine B, request-level N=8, 16k, 0.05/s
+output_token_s = 0.017         # calibrated: median decode s per output token, same runs (sim default 0.01)
+cache_ram_tokens = 0
+cache_idle_slots = false
+cache_prompt = true
