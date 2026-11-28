@@ -1,6 +1,6 @@
 """Overtakes attributed to the blocked head they passed (scripts/phase2_overtakes_per_head.py).
 
-The #15 sanity check: bypass (footprint_bypass1) lets at most one request pass each blocked head.
+The #15 sanity check: bypass (footprint_bypass1) lets at most one model request pass each blocked head.
 """
 
 import importlib.util

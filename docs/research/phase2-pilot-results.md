@@ -25,6 +25,11 @@ pooled paired 95% CI for SLO-goodput over FIFO includes 0, so it does not qualif
   GATE rate 0.05: pool failures on 5/5 seeds, 29.4% of tasks -> PASS
   ```
 
+  run1 predates `gate.txt`: the runner printed these lines to stdout only, and later runs also
+  tee them into `$OUT/gate.txt`. Re-scoring the kept pressure sweep reproduces them exactly
+  (stdout only, exit code 0):
+  `python -m uv run python scripts/phase2_pilot_score.py C:/CSE291A/project/results/phase2-sim-pilot/run1/pressure --gate`.
+
   The pool failures are 13/56 and 37/126, the same as plan §2. The pilot's arm A reproduces them
   run for run.
 
@@ -55,8 +60,8 @@ own: its pooled gain over B is +0.087, under δ = 0.125, and its CI includes 0.
 
 **What the B − A loss comes from.** The plan names cache loss and queueing as the causes to check
 first, and both show up at 0.05 tasks/s.
-- **Late instead of failed.** B turns A's 37 pool failures into 0 failures, but 29 of its agent
-  tasks finish late, against 0 late in A.
+- **Late instead of failed.** B turns A's 37 pool failures into 0 pool failures (1 timeout, seed
+  4), but 29 of its agent tasks finish late, against 0 late in A.
 - **Seed 5 at 0.05/s is the extreme case.** B's mean queueing is 4.97 s there, against 0.00 in A,
   and its `cached_token_fraction` is 0.226 against 0.812. 91 of 145 later steps lost their
   retained context, and 14 of 29 agent tasks were late.
@@ -150,8 +155,10 @@ At default timing (1 s) the cost is much smaller:
 **Reading.** Not counting retained context costs little at 0.025/s. At 0.05/s, B purges and
 recomputes about a third of later steps' prefixes at 1 s, and about two thirds at 10 s. On the
 GPU control the lost share was 0/446 at 1 s and 44/352 at 10 s. The issue (#13, Out of Scope)
-reconsiders a TTL count only "if B's cache loss at 10 s turns out large", and here it is large in
-the simulator: 445/648 lost, with a cached fraction of 0.234.
+reconsiders a TTL count only "if B's cache loss at 10 s turns out large". In the simulator it is
+445/648 lost, with a cached fraction of 0.234. **Proposal, for the researcher to decide:** treat
+this as meeting that trigger. Whether a simulator figure counts as "large" for #13, or the GPU
+figure is needed, is not settled here.
 
 ## 6. Overtakes (sanity check)
 
@@ -165,7 +172,7 @@ one waited.
 
 **Per blocked head.** `scripts/phase2_overtakes_per_head.py` checks "at most one per blocked
 head". It is a helper outside the scorer that uses the scorer's overtake definition, and charges
-each overtake to the earliest-arrived request waiting at that admission.
+each overtake to the earliest-arrived model request waiting at that admission.
 - Its totals match the scorer's in every run.
 - In every C run, each overtaken head was passed exactly once: `max_per_head = 1`, with heads =
   overtakes.
@@ -212,14 +219,17 @@ sensitivity delay-10s: primary (this sweep) vs delay-10s
   - So the small 1 s benefit of bypass is absent at 10 s.
 - **Default timing:** no sign change. B − A is larger, and C − B is smaller but still not negative.
 
-**Strict at the copies (read-only, not part of the selection).** The same pooled-CI computation
-over the copies' seed averages puts strict − FIFO above 0 in both copies:
+**Strict at the copies (exploratory, post hoc; not pre-registered).** These CIs were not planned.
+Plan §6 pre-registers only a sign check for each copy and says "Neither copy enters the
+selection", and #13 (story 8) asks for a fixed rule rather than judgement after seeing the data.
+They were computed after the result was known, by applying the same pooled-CI computation to the
+copies' seed averages. They put strict − FIFO above 0 in both copies:
 - default timing: +0.412 [+0.090, +0.735];
 - 10 s: +0.750 [+0.560, +0.940], with no tie or regression at 0.05/s.
 
-So the inconclusive result belongs to calibrated timing at a 1 s delay. It rests mainly on seed 5
-at 0.05/s. It is stated here so the next decision can see it; it does not change `SELECT`, which
-is taken from the primary sweep only.
+**Hypothesis for later work:** the inconclusive result may be specific to calibrated timing at a
+1 s delay, where it rests mainly on seed 5 at 0.05/s. These post-hoc CIs do not test that, and
+they do not change `SELECT`, which is taken from the primary sweep only.
 
 ## 9. Consequence
 
@@ -229,4 +239,5 @@ is taken from the primary sweep only.
   queueing.
   - At 0.05/s, B's lost-context share (211/647 at 1 s, 445/648 at 10 s) and its late agent tasks
     are where its goodput goes.
-  - That is the trigger #13 set for reconsidering a TTL count of retained context.
+  - Proposal, for the researcher to decide (§5): treat this as the trigger #13 set for
+    reconsidering a TTL count of retained context.

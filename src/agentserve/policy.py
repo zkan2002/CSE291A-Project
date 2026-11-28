@@ -139,7 +139,7 @@ class FootprintFifo(RequestLevelFifo):
     memory budget. The in-flight footprint is prompt + ``n_predict`` summed over
     the model requests in flight and those admitted earlier in the same decision;
     retained context is not counted (ADR-0005). The scan stops at the first
-    request that fails the test, so nothing passes a blocked head."""
+    model request that fails the test, so nothing passes a blocked head."""
 
     def _select(self, state: ProxyState) -> list[PendingRequest]:
         free = self._free(state)
@@ -167,9 +167,9 @@ class FootprintBypass(FootprintFifo):
     """Footprint admission with bounded bypass: as ``FootprintFifo``, but while the
     head is blocked by the footprint test, the first later pending model request
     (arrival order) that fits is admitted past it, at most once in total per
-    blocked head (ADR-0005). The allowance stays spent after that request finishes
-    and resets only when the head is admitted. It is the one policy that keeps
-    state across decisions: the head it last let a request pass."""
+    blocked head (ADR-0005). The allowance stays spent after that model request
+    finishes and resets only when the head is admitted. It is the one policy that
+    keeps state across decisions: the head it last let a model request pass."""
 
     def __init__(self, concurrency: int, *, pin_slots: bool = True) -> None:
         super().__init__(concurrency, pin_slots=pin_slots)

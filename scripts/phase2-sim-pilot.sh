@@ -2,7 +2,7 @@
 # Phase 2 simulator pilot (docs/research/phase2-pilot-plan.md).
 #   bash scripts/phase2-sim-pilot.sh OUT_DIR
 # 1. pressure gate: request-level FIFO alone (configs/phase2-sim-pressure-check.toml); stop
-#    (exit 2) unless it loses agent tasks to pool_exhausted at both rates;
+#    (exit 2) unless it loses agent tasks to pool_exhausted at both rates; its lines into gate.txt;
 # 2. the three-arm pilot sweep (configs/phase2-sim-pilot.toml), 30 sweep runs;
 # 3. two sensitivity copies, never used for selection: default simulator timing (D5,
 #    configs/phase2-sim-pilot-default-timing.toml) and a 10 s median tool delay (D6,
@@ -20,7 +20,8 @@ git rev-parse HEAD > "$OUT/commit.txt"
 git diff --quiet HEAD -- src configs scripts || echo "WARNING: uncommitted changes under src/configs/scripts" | tee "$OUT/dirty.txt"
 
 $UV agentserve sweep configs/phase2-sim-pressure-check.toml --out "$OUT/pressure"
-$UV python scripts/phase2_pilot_score.py "$OUT/pressure" --gate
+# the gate lines go to stdout and to gate.txt; under pipefail a failed gate still stops the run
+$UV python scripts/phase2_pilot_score.py "$OUT/pressure" --gate | tee "$OUT/gate.txt"
 
 status=0
 $UV agentserve sweep configs/phase2-sim-pilot.toml --out "$OUT/pilot" || status=$?

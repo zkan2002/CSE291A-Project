@@ -8,7 +8,6 @@ runtime and check it with the pilot's scorer (scripts/phase2_pilot_score.py).
 
 import importlib.util
 import random
-from collections import Counter
 from pathlib import Path
 
 import pytest
@@ -45,6 +44,11 @@ def refs(admissions: list[Admission]) -> list[RequestRef]:
     return [a.ref for a in admissions]
 
 
+def footprint(requests) -> int:
+    """Prompt + n_predict tokens, summed over the given model requests."""
+    return sum(x.n_prompt_tokens + x.n_predict for x in requests)
+
+
 def test_footprint_fifo_admits_nothing_behind_a_head_that_does_not_fit():
     policy = build_policy("footprint_fifo", concurrency=8)
     # 10,000 in flight; the head needs 8,100 (over 16,384), the later one 1,100 (would fit)
@@ -67,15 +71,13 @@ def test_no_decision_admits_past_the_memory_budget(name):
         act = [active(t, rng.randint(200, 10600), rng.choice([50, 400]), slot=t)
                for t in rng.sample(range(8), rng.randint(0, 7))]
         act = [a for i, a in enumerate(act)
-               if sum(x.n_prompt_tokens + x.n_predict for x in act[:i + 1]) <= BUDGET]
+               if footprint(act[:i + 1]) <= BUDGET]
         pend = [pending(100 + i, rng.randint(200, 10600), rng.choice([50, 400]))
                 for i in range(rng.randint(1, 6))]
         s = state(pend, act)
         admitted = {a.ref for a in policy.decide(s)}
         admitted_any += len(admitted)
-        footprint = sum(a.n_prompt_tokens + a.n_predict for a in act) + sum(
-            p.n_prompt_tokens + p.n_predict for p in pend if p.ref in admitted)
-        assert footprint <= BUDGET
+        assert footprint(act) + footprint(p for p in pend if p.ref in admitted) <= BUDGET
     assert admitted_any > 100  # the decisions did admit model requests
 
 
@@ -133,7 +135,7 @@ def test_with_nothing_blocked_by_the_footprint_the_policies_admit_as_request_lev
     checked = 0
     for _ in range(500):
         s = random_unblocked_state(rng)
-        assert sum(x.n_prompt_tokens + x.n_predict for x in (*s.active, *s.pending)) <= BUDGET
+        assert footprint((*s.active, *s.pending)) <= BUDGET
         concurrency = rng.randint(1, 10)
         expected = build_policy("request_level_fifo", concurrency=concurrency,
                                 pin_slots=pin_slots).decide(s)
@@ -163,6 +165,11 @@ _spec = importlib.util.spec_from_file_location(
 score = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(score)
 
+_spec = importlib.util.spec_from_file_location(
+    "phase2_overtakes_per_head", Path(__file__).parents[1] / "scripts" / "phase2_overtakes_per_head.py")
+oph = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(oph)
+
 PILOT = Path(__file__).parents[1] / "configs" / "phase2-sim-pilot.toml"
 SEED, RATE = 2, 0.05
 
@@ -176,21 +183,6 @@ def pilot_run(tmp_path: Path, policy: str) -> Path:
     run_experiment(sweep_run.config, tmp_path / sweep_run.name,
                    unloaded_cache_dir=tmp_path / "unloaded-cache")
     return tmp_path / sweep_run.name
-
-
-def overtaken_heads(requests: list[dict]) -> list[tuple[int, int]]:
-    """For each model request admitted while an earlier-arrived one still waited, the
-    earliest-arrived of those waiting: the head it passed."""
-    heads = []
-    for r in requests:
-        if r["admitted_s"] is None:
-            continue
-        waiting = [q for q in requests if q["arrived_s"] < r["arrived_s"] and (
-            q["admitted_s"] if q["admitted_s"] is not None else q["completed_s"]) > r["admitted_s"]]
-        if waiting:
-            head = min(waiting, key=lambda q: q["arrived_s"])
-            heads.append((head["task_id"], head["step"]))
-    return heads
 
 
 def test_on_the_simulated_pilot_footprint_fifo_never_overflows_and_never_overtakes(tmp_path):
@@ -208,6 +200,6 @@ def test_on_the_simulated_pilot_footprint_bypass1_passes_each_blocked_head_at_mo
     scored = score.score_run(run_dir)
     assert scored["pool"] == 0
     assert all(t["failure"] != "pool_exhausted" for t in read_jsonl(run_dir / "tasks.jsonl"))
-    heads = overtaken_heads(read_jsonl(run_dir / "requests.jsonl"))
-    assert scored["overtakes"] == len(heads) > 0  # it did bypass
-    assert max(Counter(heads).values()) == 1      # at most one overtake per blocked head
+    per_head = oph.overtakes_by_head(read_jsonl(run_dir / "requests.jsonl"))
+    assert scored["overtakes"] == sum(per_head.values()) > 0  # it did bypass
+    assert max(per_head.values()) == 1                        # at most one overtake per blocked head

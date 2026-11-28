@@ -4,8 +4,8 @@
 
 An overtake is a model request admitted while an earlier-arrived one was still waiting (the
 scorer's definition). Each overtake is attributed to the head it passed: the earliest-arrived
-request waiting at that admission. Bypass (``footprint_bypass1``) must show at most one overtake
-per head; the FIFO arms must show none. Not part of the scorer.
+model request waiting at that admission. Bypass (``footprint_bypass1``) must show at most one
+overtake per head; the FIFO arms must show none. Not part of the scorer.
 """
 
 from __future__ import annotations
@@ -17,7 +17,7 @@ from agentserve.analysis import read_jsonl
 
 
 def overtakes_by_head(requests: list[dict]) -> dict[tuple[int, int], int]:
-    """(task_id, step) of each overtaken head -> number of requests admitted past it."""
+    """(task_id, step) of each overtaken head -> number of model requests admitted past it."""
     counts: dict[tuple[int, int], int] = {}
     for r in requests:
         if r["admitted_s"] is None:
