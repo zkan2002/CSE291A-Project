@@ -1,9 +1,14 @@
-"""Admission-policy interface and the Phase 1 baselines.
+"""Admission-policy interface, the Phase 1 baselines and Phase 2's footprint admission.
 
 A policy is a pure decision over a snapshot of proxy state: given the pending
 model requests (in proxy arrival order), the active ones, the agent tasks that
 currently hold admission, the memory budget and the slot count, it returns
 which pending model requests to admit now and on which slot.
+
+One scoped exception (ADR-0005): ``footprint_bypass1`` keeps state across
+decisions, the head of the queue whose bypass allowance is spent, keyed by its
+``RequestRef``, because that allowance is not derivable from a snapshot. Every
+other policy, ``footprint_fifo`` included, stays a pure decision.
 """
 
 from __future__ import annotations
@@ -98,8 +103,16 @@ class RequestLevelFifo:
         self.pin_slots = pin_slots
 
     def decide(self, state: ProxyState) -> list[Admission]:
-        free = max(0, self.concurrency - len(state.active))
-        admit = state.pending[:free]
+        return self._pin(state, self._select(state))
+
+    def _select(self, state: ProxyState) -> list[PendingRequest]:
+        """The pending model requests to admit now, in arrival order."""
+        return list(state.pending[:self._free(state)])
+
+    def _free(self, state: ProxyState) -> int:
+        return max(0, self.concurrency - len(state.active))
+
+    def _pin(self, state: ProxyState, admit: list[PendingRequest]) -> list[Admission]:
         if not self.pin_slots:
             return [Admission(req.ref, None) for req in admit]
         busy = {a.slot for a in state.active}
@@ -119,6 +132,69 @@ class RequestLevelFifo:
         return admissions
 
 
+class FootprintFifo(RequestLevelFifo):
+    """Strict footprint admission: request-level FIFO admission (at most
+    ``concurrency`` in flight, the same slot pinning), where a pending model
+    request is also held unless the in-flight footprint plus its own fits the
+    memory budget. The in-flight footprint is prompt + ``n_predict`` summed over
+    the model requests in flight and those admitted earlier in the same decision;
+    retained context is not counted (ADR-0005). The scan stops at the first
+    model request that fails the test, so nothing passes a blocked head."""
+
+    def _select(self, state: ProxyState) -> list[PendingRequest]:
+        free = self._free(state)
+        used = _in_flight_footprint(state)
+        admit = []
+        for i, req in enumerate(state.pending):
+            if len(admit) >= free:
+                break
+            if used + _footprint(req) > state.memory_budget_tokens:
+                bypasser = self._bypasser(state, i, used)
+                if bypasser is not None:
+                    admit.append(bypasser)
+                break
+            admit.append(req)
+            used += _footprint(req)
+        return admit
+
+    def _bypasser(self, state: ProxyState, head: int, used: int) -> PendingRequest | None:
+        """A later pending model request to admit past ``state.pending[head]``, which the
+        footprint test blocks with ``used`` tokens in flight; strict FIFO admits none."""
+        return None
+
+
+class FootprintBypass(FootprintFifo):
+    """Footprint admission with bounded bypass: as ``FootprintFifo``, but while the
+    head is blocked by the footprint test, the first later pending model request
+    (arrival order) that fits is admitted past it, at most once in total per
+    blocked head (ADR-0005). The allowance stays spent after that model request
+    finishes and resets only when the head is admitted. It is the one policy that
+    keeps state across decisions: the head it last let a model request pass."""
+
+    def __init__(self, concurrency: int, *, pin_slots: bool = True) -> None:
+        super().__init__(concurrency, pin_slots=pin_slots)
+        self._passed: RequestRef | None = None
+        """The head whose bypass allowance is spent."""
+
+    def _bypasser(self, state: ProxyState, head: int, used: int) -> PendingRequest | None:
+        head_ref = state.pending[head].ref
+        if self._passed == head_ref:
+            return None
+        bypasser = next((r for r in state.pending[head + 1:]
+                         if used + _footprint(r) <= state.memory_budget_tokens), None)
+        if bypasser is not None:
+            self._passed = head_ref
+        return bypasser
+
+
+def _footprint(req: PendingRequest | ActiveRequest) -> int:
+    return req.n_prompt_tokens + req.n_predict
+
+
+def _in_flight_footprint(state: ProxyState) -> int:
+    return sum(_footprint(a) for a in state.active)
+
+
 def _unpinned_slot(pinned, n_slots: int) -> int | None:
     taken = set(pinned)
     return next((s for s in range(n_slots) if s not in taken), None)
@@ -129,4 +205,8 @@ def build_policy(name: str, *, concurrency: int, pin_slots: bool = True) -> Admi
         return TaskLevelFifo(concurrency, pin_slots=pin_slots)
     if name == "request_level_fifo":
         return RequestLevelFifo(concurrency, pin_slots=pin_slots)
+    if name == "footprint_fifo":
+        return FootprintFifo(concurrency, pin_slots=pin_slots)
+    if name == "footprint_bypass1":
+        return FootprintBypass(concurrency, pin_slots=pin_slots)
     raise ValueError(f"unknown admission policy: {name!r}")
