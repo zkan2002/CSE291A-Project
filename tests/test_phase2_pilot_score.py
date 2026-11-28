@@ -163,3 +163,51 @@ def test_strict_only_sensitivity_skips_the_absent_bypass_contrast(capsys):
     out = capsys.readouterr().out
     assert "bypass" not in out and "nan" not in out
     assert "strict - FIFO pooled: primary +0.250, delay-10s -0.250  SIGN CHANGE: depends on delay-10s" in out
+
+
+# --- the three-arm TTL pilot (docs/research/phase2-ttl-pilot-plan.md) -----------------------------
+
+N30_TTL = list(range(36, 66))
+
+
+def _ttl_by(strict_deltas, ttl_deltas, seeds=N30_TTL):
+    """A, B and D on the TTL pilot's seeds, with queueing and cached fraction for P4.2."""
+    by = _by_seeds({score.FIFO: FIFO30, score.STRICT: _strict30(strict_deltas),
+                    score.TTL: _strict30(ttl_deltas)}, seeds)
+    for rows in by.values():
+        for row in rows.values():
+            row.update(queue_mean_s=1.0, cached_fraction=0.5)
+    return by
+
+
+def test_ttl_qualifies_on_its_own_contrast_with_fifo_whatever_strict_does():
+    gain = {r: [0.25 if i % 3 else 0.0 for i in range(30)] for r in RATES}
+    loss = {r: [-0.5] * 30 for r in RATES}
+    assert score.select_ttl(_ttl_by(loss, gain), incomplete=False, n_seeds=30) == score.TTL
+
+
+def test_ttl_negative_at_one_rate_is_inconclusive():
+    mixed = {0.025: [1.0] * 30, 0.05: [-0.125] * 30}
+    by = _ttl_by({r: [0.0] * 30 for r in RATES}, mixed)
+    assert score.contrast(by, score.FIFO, score.TTL)["lo"] > 0
+    assert score.select_ttl(by, incomplete=False, n_seeds=30) == "INCONCLUSIVE"
+
+
+def test_ttl_pilot_missing_strict_arm_seed_is_refused():
+    gain = {r: [0.5] * 30 for r in RATES}
+    by = _ttl_by(gain, gain)
+    del by[(f"{score.STRICT}(N=8)", 0.025)][40]
+    assert score.select_ttl(by, incomplete=False, n_seeds=30) == "REFUSED"
+    assert score.select_ttl(_ttl_by(gain, gain), incomplete=True, n_seeds=30) == "REFUSED"
+
+
+def test_ttl_pilot_reports_ttl_minus_strict_and_its_sign_checks(capsys):
+    up = {r: [0.25] * 30 for r in RATES}
+    score.select_ttl(_ttl_by(up, up), incomplete=False, n_seeds=30)
+    out = capsys.readouterr().out
+    assert "retention accounting (footprint_ttl_fifo - footprint_fifo), reported, not a check: pooled +0.000" in out
+    assert "P4.2 at 0.05/s" in out
+    score.sensitivity(_ttl_by(up, up), _ttl_by(up, {r: [-0.25] * 30 for r in RATES}), "delay-10s")
+    out = capsys.readouterr().out
+    assert "ttl - FIFO pooled: primary +0.250, delay-10s -0.250  SIGN CHANGE: depends on delay-10s" in out
+    assert "ttl - strict pooled: primary +0.000, delay-10s -0.500  SIGN CHANGE: depends on delay-10s" in out

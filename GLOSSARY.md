@@ -88,6 +88,10 @@ _Avoid_: Crash, OOM
 The KV state of an agent task's earlier steps kept across a tool delay so the next agent step can reuse it instead of recomputing it.
 _Avoid_: Cached prompt, session state
 
+**Retained-context TTL**:
+How long an admission policy counts an agent task's retained context against the memory budget after the model request that left it finished (`footprint_ttl_fifo`). It is admission accounting, not a pin: the runtime can still purge that context.
+_Avoid_: Pin, lease
+
 **Slot**:
 One of the runtime's fixed number of places where a model request runs. A slot keeps the context of the last model request it ran until that context is reused, overwritten or discarded, so pinning an agent task to its slot is how its retained context is reused.
 _Avoid_: Worker, lane, sequence
