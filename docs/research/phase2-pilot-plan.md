@@ -4,9 +4,9 @@ Kickoff plan, 2026-11-26. Companion to [`phase2-techniques.md`](phase2-technique
 (primary-source technique comparison). Terms follow [`GLOSSARY.md`](../../GLOSSARY.md).
 Status: **designed, gated, not yet run**; arms B and C are not implemented.
 - **D1–D5** were settled on 2026-11-26 ([ADR-0005](../adr/0005-footprint-admission-and-bounded-bypass.md)).
-- **D6–D7** were settled on 2026-11-27 after the tool-delay sweep
+- **D6–D9** were settled on 2026-11-27 after the tool-delay sweep
   ([`tool-delay-review.md`](tool-delay-review.md)).
-- All are listed in [§8](#8-decisions-d1d5-settled-2026-11-26-d6d7-2026-11-27-after-the-tool-delay-sweep).
+- All are listed in [§8](#8-decisions-d1d5-settled-2026-11-26-d6d9-2026-11-27-after-the-tool-delay-sweep).
 
 ## 1. Question
 
@@ -244,7 +244,7 @@ any delay, for either baseline. Every paired goodput CI includes 0, and 3–5 of
 exactly. Offload used 1.3–3.3 GB more host RAM. Resident is therefore the fixed cache policy
 that Phase 2 compares against.
 
-## 8. Decisions (D1–D5 settled 2026-11-26; D6–D7 2026-11-27, after the tool-delay sweep)
+## 8. Decisions (D1–D5 settled 2026-11-26; D6–D9 2026-11-27, after the tool-delay sweep)
 
 | | Decision | Settled |
 | --- | --- | --- |
@@ -254,4 +254,6 @@ that Phase 2 compares against.
 | D4 | Selection rule | §6: strict qualifies on a pooled CI above 0 and no negative rate; bypass also needs ≥ 0.125 tasks/min over strict, the same CI and per-rate checks, and long-task completion preserved at each rate. If neither qualifies, hold the GPU run and treat the pilot as inconclusive. |
 | D5 | Simulator timing | Calibrated timing for selection (at 0.025/s the calibrated FIFO control loses 13/56 agent tasks to pool failures, against 12/56 on machine B and 4/56 at default timing). Default timing is a sensitivity check; any sign change is reported as depending on timing. |
 | D6 | Tool delay | 1 s for selection, as pre-registered. A 10 s copy of the pilot is a sensitivity check with a sign check. It is the only swept delay that changed outcomes on the GPU, and the calibrated simulator reproduces it. 10 s also joins the GPU evaluation. 0.25 s and 4 s add nothing detectable. D1 still holds at every delay: 0 of 164 GPU aborts had in-flight footprint under budget. |
+| D8 | Best fixed N at 10 s | Re-tuned on development workloads, not carried over from 1 s. The rule is Phase 1's (`agentserve.best_n`: rate 0.1, resident, highest mean goodput, ties to the smaller N). It covers both baselines × N {1, 2, 4, 8, 16} × 16k and 32k (`configs/phase2-retune-n-delay10.toml`, 100 runs). It runs on the GPU in parallel with the simulator pilot, because it involves only the FIFO baselines. |
+| D9 | GPU evaluation grid | Not cut. Every configuration of the evaluation grid runs with 5 seeds. |
 | D7 | Fixed cache policy | Resident. The long-delay resident vs offload comparison is closed as "no detectable difference with 5 seeds" (`tool-delay-review.md` §2.4). |
