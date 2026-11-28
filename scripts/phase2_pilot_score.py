@@ -30,7 +30,15 @@ from pathlib import Path
 from agentserve.analysis import read_jsonl, summarize
 
 LONG = lambda cls: cls.endswith("many_steps") and "long_out" in cls  # noqa: E731
-_T95 = {1: 12.706, 2: 4.303, 3: 3.182, 4: 2.776, 5: 2.571, 6: 2.447, 7: 2.365, 8: 2.306, 9: 2.262}
+# two-sided 95% Student's t critical values (scipy.stats.t.ppf(0.975, df), 3 d.p.), df 1-60
+_T95 = {
+    1: 12.706, 2: 4.303, 3: 3.182, 4: 2.776, 5: 2.571, 6: 2.447, 7: 2.365, 8: 2.306, 9: 2.262, 10: 2.228,
+    11: 2.201, 12: 2.179, 13: 2.160, 14: 2.145, 15: 2.131, 16: 2.120, 17: 2.110, 18: 2.101, 19: 2.093, 20: 2.086,
+    21: 2.080, 22: 2.074, 23: 2.069, 24: 2.064, 25: 2.060, 26: 2.056, 27: 2.052, 28: 2.048, 29: 2.045, 30: 2.042,
+    31: 2.040, 32: 2.037, 33: 2.035, 34: 2.032, 35: 2.030, 36: 2.028, 37: 2.026, 38: 2.024, 39: 2.023, 40: 2.021,
+    41: 2.020, 42: 2.018, 43: 2.017, 44: 2.015, 45: 2.014, 46: 2.013, 47: 2.012, 48: 2.011, 49: 2.010, 50: 2.009,
+    51: 2.008, 52: 2.007, 53: 2.006, 54: 2.005, 55: 2.004, 56: 2.003, 57: 2.002, 58: 2.002, 59: 2.001, 60: 2.000,
+}
 
 
 def _ci(xs: list[float]) -> tuple[float, float]:
@@ -39,7 +47,9 @@ def _ci(xs: list[float]) -> tuple[float, float]:
     m = statistics.fmean(xs)
     if len(xs) < 2:
         return m, math.nan
-    return m, _T95.get(len(xs) - 1, 1.96) * statistics.stdev(xs) / math.sqrt(len(xs))
+    if len(xs) - 1 not in _T95:
+        raise ValueError(f"no t critical value for {len(xs) - 1} df (table covers 1-60)")
+    return m, _T95[len(xs) - 1] * statistics.stdev(xs) / math.sqrt(len(xs))
 
 
 def _arm(config: dict) -> str:
@@ -112,10 +122,17 @@ def main() -> int:
                          "failure on >= 2 of its seeds and a pool-failure rate >= 5%% of its agent tasks")
     ap.add_argument("--select", action="store_true",
                     help="apply the pre-registered selection rule (D4) and print SELECT: <arm>|INCONCLUSIVE")
+    ap.add_argument("--select-strict", action="store_true",
+                    help="two-arm re-screen (issue #18): D4's strict step alone, strict vs FIFO; "
+                         "print SELECT: footprint_fifo|INCONCLUSIVE")
+    ap.add_argument("--seeds", type=int, default=None, metavar="N",
+                    help="with --select-strict: the pre-registered number of seeds per arm and rate")
     ap.add_argument("--sensitivity", action="append", default=[], metavar="LABEL=SWEEP_DIR",
                     help="the same pilot under a changed condition (D5 'default-timing', D6 'delay-10s'): "
                          "report each contrast's sign in both; repeatable; never used for selection")
     args = ap.parse_args()
+    if args.select_strict and (args.select or args.seeds is None):
+        ap.error("--select-strict needs --seeds N and excludes --select")
     if args.print_primary:
         rows = [score_run(d) for d in sorted((args.sweep_dir / "runs").iterdir())
                 if d.is_dir() and not d.name.endswith(".partial")]
@@ -186,6 +203,9 @@ def main() -> int:
     if args.select:
         print()
         select(by, incomplete)
+    if args.select_strict:
+        print()
+        select_strict(by, incomplete, args.seeds)
     for spec in args.sensitivity:
         label, sep, sens_dir = spec.partition("=")
         if not sep:
@@ -256,8 +276,7 @@ def select(by, incomplete: bool) -> str:
     if incomplete or ba["n"] != 5 or cb["n"] != 5 or len(ba["rates"]) != 2:
         print("SELECT: REFUSED (incomplete pilot: every arm needs 5 seeds at both rates)")
         return "REFUSED"
-    strict_checks = {"CI of strict - FIFO above 0": ba["lo"] > 0,
-                     "strict - FIFO mean >= 0 at each rate": all(m >= 0 for m in ba["per_rate"].values())}
+    strict_checks = _strict_checks(ba)
     s, c = _policy(by, STRICT), _policy(by, BYPASS)
     long_ok = {r: sum(x["long_done"] for x in c[r].values()) >= sum(x["long_done"] for x in s[r].values())
                for r in cb["rates"]}
@@ -280,6 +299,32 @@ def select(by, incomplete: bool) -> str:
     return choice
 
 
+def _strict_checks(ba: dict) -> dict[str, bool]:
+    """D4's strict step: the pooled CI of strict - FIFO above 0 and no negative rate mean."""
+    return {"CI of strict - FIFO above 0": ba["lo"] > 0,
+            "strict - FIFO mean >= 0 at each rate": all(m >= 0 for m in ba["per_rate"].values())}
+
+
+def select_strict(by, incomplete: bool, n_seeds: int) -> str:
+    """The two-arm re-screen (issue #18, phase2-strict-pilot-plan.md): D4's strict step alone,
+    over the pre-registered ``n_seeds`` seed averages. Prints and returns ``footprint_fifo`` or
+    INCONCLUSIVE; REFUSED unless both arms have all ``n_seeds`` seeds at both rates."""
+    ba = contrast(by, FIFO, STRICT)
+    print(_fmt_contrast(f"budget enforcement ({STRICT} - {FIFO})", ba))
+    f, s = _policy(by, FIFO), _policy(by, STRICT)
+    complete = (len(ba["rates"]) == 2 and ba["n"] == n_seeds
+                and all(len(arm[r]) == n_seeds for arm in (f, s) for r in ba["rates"]))
+    if incomplete or not complete:
+        print(f"SELECT: REFUSED (incomplete pilot: both arms need {n_seeds} seeds at both rates)")
+        return "REFUSED"
+    checks = _strict_checks(ba)
+    for check, ok in checks.items():
+        print(f"  [{'pass' if ok else 'FAIL'}] strict: {check}")
+    choice = STRICT if all(checks.values()) else "INCONCLUSIVE"
+    print(f"SELECT: {choice}" + (" (hold the GPU run)" if choice == "INCONCLUSIVE" else ""))
+    return choice
+
+
 def _sign(x: float) -> int:
     return 0 if abs(x) < 1e-9 else (1 if x > 0 else -1)
 
@@ -289,6 +334,8 @@ def sensitivity(by, sens_by, label: str) -> None:
     reported as a dependence on that condition."""
     print(f"sensitivity {label}: primary (this sweep) vs {label}")
     for name, base, arm in (("strict - FIFO", FIFO, STRICT), ("bypass - strict", STRICT, BYPASS)):
+        if not (_policy(by, arm) and _policy(by, base)):
+            continue  # an arm absent from the primary sweep (the two-arm re-screen has no bypass)
         cal, dft = contrast(by, base, arm), contrast(sens_by, base, arm)
         pairs = [("pooled", cal["mean"], dft["mean"])]
         pairs += [(f"{r:g}/s", cal["per_rate"].get(r, math.nan), dft["per_rate"].get(r, math.nan))
