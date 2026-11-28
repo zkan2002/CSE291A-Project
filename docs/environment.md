@@ -138,6 +138,13 @@ smaller N) and accepts several `configurations.csv` files, pooled:
 python -m agentserve.best_n REPORT/configurations.csv [MORE.csv ...] --rates 0.025 0.05
 ```
 
+An N tuned at one median tool delay does not carry to another (Phase 2 D8), so `best_n` refuses
+reports whose tuning rows span several delays unless `--tool-delay` picks one, and the grids it
+prints run at the delay N was tuned at (a `tool_delay` axis whenever that is not the 1 s
+default). On stderr it prints the tuning behind each choice: every N tried with mean goodput ±
+95% CI, the shares of agent tasks lost to `pool_exhausted` and `timeout` or late, which N's CI
+overlaps the best N's, and a boundary flag when the best N is the largest tried.
+
 Before pooling any results from a new machine, re-run one existing configuration on it with the
 same seeds and compare:
 

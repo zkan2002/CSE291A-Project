@@ -81,6 +81,33 @@ def test_goodput_counts_only_agent_tasks_completed_within_their_task_slo(tmp_pat
     assert "failed_tasks: 2" in out
 
 
+def test_late_rate_counts_agent_tasks_completed_outside_their_task_slo(tmp_path):
+    run_dir = tmp_path / "run"
+    write_run(run_dir, [
+        task(0, arrived=0.0, completed=10.0),     # within SLO 15
+        task(1, arrived=20.0, completed=40.0, task_class="long"),   # 20 > SLO 15: late
+        task(2, arrived=50.0, completed=80.0, task_class="long"),   # 30 > SLO 15: late
+        task(3, arrived=30.0, completed=90.0, failure="timeout"),   # failed, not late
+    ])
+    write_unloaded(run_dir, {0: 15.0, 1: 15.0, 2: 15.0, 3: 15.0})
+
+    summary = summarize(run_dir)
+
+    # within SLO, late and failed partition the agent tasks: 1 + 2 + 1 of 4
+    assert summary.metrics["slo_attainment"] == pytest.approx(0.25)
+    assert summary.metrics["late_rate"] == pytest.approx(0.5)
+    assert summary.metrics["failure_rate"] == pytest.approx(0.25)
+    assert summary.classes["long"]["late_rate"] == pytest.approx(1.0)
+    assert summary.classes["short"]["late_rate"] == pytest.approx(0.0)
+
+
+def test_late_rate_is_nan_without_task_slos(tmp_path):
+    run_dir = tmp_path / "run"
+    write_run(run_dir, [task(0, arrived=0.0, completed=10.0)])
+
+    assert math.isnan(summarize(run_dir).metrics["late_rate"])
+
+
 def analyze(run_dir: Path, capsys, window: MetricWindow = MetricWindow()) -> dict[str, float]:
     """The run's metrics at full precision (``agentserve analyze`` prints them rounded)."""
     capsys.readouterr()

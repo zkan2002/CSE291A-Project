@@ -212,6 +212,7 @@ agentserve report PATH... --out REPORT_DIR [--window-start S] [--window-end S]
 | `agent_tasks`, `failed_tasks` | Measured agent tasks, and how many failed. |
 | `throughput_tasks_per_min` | Completed (not failed) agent tasks per minute. |
 | `goodput_tasks_per_min`, `slo_attainment` | See `unloaded.jsonl` above; `nan` without it. |
+| `late_rate` | Agent tasks that completed, but outside their task SLO, over all agent tasks: `slo_attainment + late_rate + failure_rate = 1`. `nan` without `unloaded.jsonl`. |
 | `goodput_fittable_tasks_per_min`, `slo_attainment_fittable` | The same, restricted to task classes that fit the memory budget: a class fits when its longest agent task's last model request (prompt plus `n_predict`, i.e. `initial + steps_max x output + (steps_max - 1) x tool_result` tokens) is at most the budget (`runtime.memory_budget_tokens` or `server.memory_budget`). Agent tasks of the other classes still count as failed tasks in every other metric. `nan` if the config does not give the classes and budget. |
 | `completion_latency_p50_s`, `_p95_s`, `_p99_s` | Completion minus arrival over completed agent tasks (linear interpolation). |
 | `queueing_mean_s`, `queueing_p95_s` | `admitted_s - arrived_s` per model request, failed ones included (`completed_s - arrived_s` for one never admitted). |

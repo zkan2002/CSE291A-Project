@@ -44,6 +44,7 @@ HEADLINE = (
     ("goodput_tasks_per_min", "goodput /min"),
     ("goodput_fittable_tasks_per_min", "goodput (fitting classes) /min"),
     ("slo_attainment", "SLO attainment"),
+    ("late_rate", "late"),
     ("throughput_tasks_per_min", "throughput /min"),
     ("completion_latency_p50_s", "p50 latency s"),
     ("completion_latency_p95_s", "p95 latency s"),
