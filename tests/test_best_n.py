@@ -1,4 +1,5 @@
-"""Stage A2's N comes from a fixed rule: highest mean goodput at the tuning rate, resident."""
+"""Each baseline's best fixed N comes from a fixed rule: highest mean goodput at the tuning rate
+and one tool delay, resident (Phase 1 Stage A2; Phase 2's re-tune at 10 s, D8)."""
 
 import csv
 import tomllib
@@ -86,6 +87,8 @@ def test_tuning_states_each_n_with_its_ci_failure_causes_and_overlap_with_the_be
     assert (by_n[2].timeout, by_n[4].late, by_n[16].pool_exhausted) == (0.6, 0.19, 0.5)
     # [1.9, 2.1] and [0.8, 1.2] clear the best's [2.2, 2.6]; [1.6, 2.6] overlaps it
     assert {n for n, c in by_n.items() if c.overlaps_best} == {16}
+    # neighbouring N: 2-4 and 4-8 clear each other; 8 [2.2, 2.6] and 16 [1.6, 2.6] overlap
+    assert {n for n, c in by_n.items() if c.overlaps_next} == {8}
     assert best_n(rows, tool_delay=10.0) == {("task_level_fifo", 16384): 8}
 
 
@@ -125,6 +128,16 @@ def test_the_cli_reports_the_tuning_on_stderr_and_flags_a_boundary(tmp_path, cap
     assert "best N: task_level_fifo at 16384 -> 16" in err
     assert "boundary" in err
     assert "2.900 +/- 0.600" in err and "25%" in err
+
+
+def test_a_tool_delay_no_report_row_has_is_refused_not_an_empty_choice(tmp_path, capsys):
+    csv_path = _write_csv(tmp_path / "configurations.csv", [_ci_row(8, 2.4, 0.2)])
+
+    with pytest.raises(SystemExit) as e:
+        main([str(csv_path), "--rates", "0.05", "--tool-delay", "4"])
+
+    assert e.value.code != 0
+    assert "no resident configurations" in capsys.readouterr().err
 
 
 def _write_csv(path, rows):

@@ -143,7 +143,8 @@ reports whose tuning rows span several delays unless `--tool-delay` picks one, a
 prints run at the delay N was tuned at (a `tool_delay` axis whenever that is not the 1 s
 default). On stderr it prints the tuning behind each choice: every N tried with mean goodput ±
 95% CI, the shares of agent tasks lost to `pool_exhausted` and `timeout` or late, which N's CI
-overlaps the best N's, and a boundary flag when the best N is the largest tried.
+overlaps the best N's or the next larger N's, and a boundary flag when the best N is the largest
+tried. Pooled reports keep one row per report, labelled with its directory.
 
 Before pooling any results from a new machine, re-run one existing configuration on it with the
 same seeds and compare:

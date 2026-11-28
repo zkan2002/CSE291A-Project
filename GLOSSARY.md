@@ -54,6 +54,10 @@ _Avoid_: Deadline (unqualified), latency target
 Agent tasks completed within their task SLO, per minute. The headline measure of completed agent work.
 _Avoid_: Throughput (which counts all completed tasks regardless of SLO)
 
+**Late task**:
+An agent task that completed (not a failed task) but outside its task SLO. Every agent task is within SLO, late or failed; the late rate is late tasks over all agent tasks.
+_Avoid_: Slow task, SLO violation (which would also count failed tasks)
+
 **Policy overhead**:
 The wall-clock time the proxy spends in the admission policy deciding what to admit, measured per decision and kept apart from runtime time.
 _Avoid_: Scheduling latency, proxy latency

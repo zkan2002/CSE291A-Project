@@ -10,7 +10,8 @@ tuning rate (and one tool delay), the N with the highest mean goodput on develop
 
 The grids go to stdout. stderr gets the tuning behind each choice: every N tried with its mean
 goodput ± 95% CI, its failure causes and late agent tasks (shares of all agent tasks), whether
-its CI overlaps the best N's (a plateau rather than a peak), and whether the best N is the
+its CI overlaps the best N's or the next larger N's (a plateau rather than a peak, as in
+Phase 1), and whether the best N is the
 largest tried (a boundary result: the optimum may lie beyond it).
 """
 
@@ -20,13 +21,13 @@ import argparse
 import csv
 import math
 import sys
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, fields, replace
 from pathlib import Path
 
 from agentserve.workload import TaskClass
 
 GOODPUT = "goodput_tasks_per_min"
-DEFAULT_TOOL_DELAY_S = TaskClass.__dataclass_fields__["tool_delay_median_s"].default
+DEFAULT_TOOL_DELAY_S = next(f.default for f in fields(TaskClass) if f.name == "tool_delay_median_s")
 
 
 @dataclass(frozen=True)
@@ -45,10 +46,14 @@ class Candidate:
     """The row the rule picked."""
     overlaps_best: bool = False
     """Its goodput CI overlaps the best row's (never true of the best row itself)."""
+    overlaps_next: bool = False
+    """Its goodput CI overlaps that of the next larger N tried (from the same report)."""
 
 
 @dataclass(frozen=True)
 class Tuning:
+    """One baseline and budget: the N the rule picked, and every N it was picked from."""
+
     best: int
     boundary: bool
     """The best N is the largest N tried."""
@@ -56,10 +61,15 @@ class Tuning:
     """Every N tried with a goodput (one row per pooled report), in increasing N."""
 
 
+def _float(row: dict[str, str], column: str) -> float | None:
+    """A numeric cell; None if the column is absent or the cell empty."""
+    value = row.get(column) or ""
+    return float(value) if value.strip() else None
+
+
 def row_tool_delay(row: dict[str, str]) -> float | None:
     """The row's median tool delay (s); None if the report has none for it."""
-    value = row.get("tool_delay_median_s") or ""
-    return float(value) if value.strip() else None
+    return _float(row, "tool_delay_median_s")
 
 
 def tuning_rows(rows: list[dict[str, str]], tuning_rate: float = 0.1,
@@ -79,9 +89,10 @@ def tuning_rows(rows: list[dict[str, str]], tuning_rate: float = 0.1,
     return kept
 
 
-def _mean(row: dict[str, str], metric: str, part: str = "mean") -> float:
-    value = row.get(f"{metric}_{part}") or ""
-    return float(value) if value.strip() else math.nan
+def _column(row: dict[str, str], metric: str, part: str = "mean") -> float:
+    """A metric's estimate column (``<metric>_mean``, ``<metric>_ci95``); nan if absent."""
+    value = _float(row, f"{metric}_{part}")
+    return math.nan if value is None else value
 
 
 def tuning(rows: list[dict[str, str]], tuning_rate: float = 0.1,
@@ -90,30 +101,36 @@ def tuning(rows: list[dict[str, str]], tuning_rate: float = 0.1,
     ``tool_delay``; required when the rows span more than one)."""
     tried: dict[tuple[str, int], list[Candidate]] = {}
     for row in tuning_rows(rows, tuning_rate, tool_delay):
-        goodput = _mean(row, GOODPUT)
+        goodput = _column(row, GOODPUT)
         if math.isnan(goodput):
             continue
         key = (row["policy"], int(float(row["memory_budget_tokens"])))
         tried.setdefault(key, []).append(Candidate(
-            n=int(float(row["concurrency"])), goodput=goodput, ci95=_mean(row, GOODPUT, "ci95"),
-            pool_exhausted=_mean(row, "failure_rate.pool_exhausted"),
-            timeout=_mean(row, "failure_rate.timeout"), late=_mean(row, "late_rate"),
+            n=int(float(row["concurrency"])), goodput=goodput, ci95=_column(row, GOODPUT, "ci95"),
+            pool_exhausted=_column(row, "failure_rate.pool_exhausted"),
+            timeout=_column(row, "failure_rate.timeout"), late=_column(row, "late_rate"),
             source=row.get("source", "")))
     out = {}
     for key, candidates in tried.items():
         best = max(candidates, key=lambda c: (c.goodput, -c.n))
-        lo, hi = _interval(best)
-        candidates = sorted(
-            (replace(c, best=c is best,
-                     overlaps_best=c is not best and _interval(c)[0] <= hi and lo <= _interval(c)[1])
-             for c in candidates), key=lambda c: (c.n, c.source))
-        out[key] = Tuning(best.n, best.n == candidates[-1].n, candidates)
+        ordered = sorted(candidates, key=lambda c: (c.n, c.source))
+        marked = []
+        for c in ordered:
+            following = next((d for d in ordered if d.source == c.source and d.n > c.n), None)
+            marked.append(replace(c, best=c is best,
+                                  overlaps_best=c is not best and _overlap(c, best),
+                                  overlaps_next=following is not None and _overlap(c, following)))
+        out[key] = Tuning(best.n, best.n == ordered[-1].n, marked)
     return out
 
 
-def _interval(c: Candidate) -> tuple[float, float]:
-    half = 0.0 if math.isnan(c.ci95) else c.ci95     # one seed: no CI, just the mean
-    return c.goodput - half, c.goodput + half
+def _overlap(a: Candidate, b: Candidate) -> bool:
+    """Their goodput 95% CIs overlap (a single seed has no CI: just its mean)."""
+    def interval(c: Candidate) -> tuple[float, float]:
+        half = 0.0 if math.isnan(c.ci95) else c.ci95
+        return c.goodput - half, c.goodput + half
+    (a_lo, a_hi), (b_lo, b_hi) = interval(a), interval(b)
+    return a_lo <= b_hi and b_lo <= a_hi
 
 
 def best_n(rows: list[dict[str, str]], tuning_rate: float = 0.1,
@@ -137,7 +154,9 @@ def describe(choice: dict[tuple[str, int], Tuning]) -> str:
         for c in t.candidates:
             ci = "" if math.isnan(c.ci95) else f" +/- {c.ci95:.3f}"    # stderr: ASCII only
             mark = "*" if c.best else " "
-            note = "  CI overlaps the best N's" if c.overlaps_best else ""
+            notes = (["CI overlaps the best N's"] if c.overlaps_best else []) + \
+                (["CI overlaps the next N's"] if c.overlaps_next else [])
+            note = f"  {'; '.join(notes)}" if notes else ""
             source = f"  {c.source}" if c.source else ""
             out.append(f"  {mark}{c.n:>4}  {f'{c.goodput:.3f}{ci}':<17}  {pct(c.pool_exhausted):>5}"
                        f"  {pct(c.timeout):>7}  {pct(c.late):>5}{note}{source}")
@@ -188,6 +207,9 @@ def main(argv: list[str] | None = None) -> int:
         tuned = tuning_rows(rows, ns.tuning_rate, ns.tool_delay)
     except ValueError as e:
         parser.error(str(e))
+    if not tuned:
+        at = "" if ns.tool_delay is None else f" and a {ns.tool_delay:g} s tool delay"
+        parser.error(f"no resident configurations at rate {ns.tuning_rate:g}{at} in the reports")
     choice = tuning(tuned, ns.tuning_rate)
     print(describe(choice), file=sys.stderr)
     delays = {row_tool_delay(r) for r in tuned}
