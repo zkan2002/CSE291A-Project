@@ -31,7 +31,8 @@ set -uo pipefail
 POD_ID=0roz45z91n6tux
 VOLUME_ID=9ujewm26uh
 R17_OUT="${R17_OUT:-/workspace/results/retune-n-d10}"   # overridable only to test the gate (check17)
-R17_PATTERN="${R17_PATTERN:-scripts/retune-n-delay10.sh}"   # overridable only to test the gate (check17)
+# anchored to the launcher's own command line: tmux keeps the launch command in its server's argv
+R17_PATTERN="${R17_PATTERN:-^(/usr/bin/|/bin/)?bash scripts/retune-n-delay10.sh}"   # overridable only to test the gate (check17)
 BACKUPS=/workspace/backups
 HANDOFF=/workspace/handoff
 STATE=/workspace/diag-gpu
