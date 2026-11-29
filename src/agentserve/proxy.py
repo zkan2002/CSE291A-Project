@@ -154,7 +154,8 @@ class Proxy:
         self._record_request(ref, arrived, admitted, request, completion.slot,
                              first_token_s=self._clock.now() - completion.decode_s,
                              n_cached=completion.n_cached_tokens,
-                             n_output=len(completion.output_tokens))
+                             n_output=len(completion.output_tokens),
+                             prompt_s=completion.prompt_s, decode_s=completion.decode_s)
         return completion.output_tokens
 
     def _schedule(self) -> None:
@@ -203,10 +204,12 @@ class Proxy:
     def _record_request(self, ref: RequestRef, arrived: float, admitted: float | None,
                         request: ModelRequest, slot: int | None, *, error: str | None = None,
                         first_token_s: float | None = None, n_cached: int | None = None,
-                        n_output: int = 0) -> None:
+                        n_output: int = 0, prompt_s: float | None = None,
+                        decode_s: float | None = None) -> None:
         self._recorder.request(RequestRecord(
             task_id=ref.task_id, step=ref.step, arrived_s=arrived, admitted_s=admitted,
             first_token_s=first_token_s, completed_s=self._clock.now(),
             n_prompt_tokens=len(request.prompt_tokens), n_cached_tokens=n_cached,
             n_predict=request.n_predict,
-            n_output_tokens=n_output, slot=slot, error=error))
+            n_output_tokens=n_output, slot=slot, error=error,
+            prompt_s=prompt_s, decode_s=decode_s))

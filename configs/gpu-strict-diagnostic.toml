@@ -1,0 +1,94 @@
+# GPU strict-footprint diagnostic (docs/research/gpu-strict-diagnostic-plan.md; parent #13, after #18).
+# A development-workload diagnostic on the real pinned llama-server, not a selection and not the
+# Phase 2 evaluation (#16 stays blocked; evaluation seeds stay held out). Run it only through
+# scripts/gpu-strict-diagnostic.sh on the pod that ran #17 (machine C), after #17 finished.
+#
+# #18's high-load operating point: request-level FIFO (A) vs strict footprint admission (B), both
+# N = 8 on 8 slots with id_slot pinning, 16k KV pool, resident caching, 0.05 agent tasks/s, default
+# mix, 1 s median tool delay (sigma 0.5), 200-token tool results, n_predict exact, 60 s warm-up,
+# 540 s measured window, drain until every agent task finishes or hits its hard timeout, task SLO
+# 3x and hard timeout 10x the unloaded time on the reference runtime (this pod's own).
+# Dev seeds 6-10: the first five of #18's 30, so every GPU run has a simulator counterpart
+# (configs/gpu-strict-diagnostic-sim.toml). 10 sweep runs, nothing cut.
+#
+# One grid per seed, so each seed's pair runs back to back, in alternating order (A-B, B-A, ...)
+# to balance any drift on the pod. The base is machine B's (configs/phase1-dev-b.toml), with the
+# workload keys #18 sets written out (all equal to the defaults).
+
+[sweep]
+slots = 8
+
+[[grid]]
+seeds = [6]
+policy = ["request_level_fifo", "footprint_fifo"]
+concurrency = [8]
+memory_budget = [16384]
+arrival_rate = [0.05]
+cache_policy = ["resident"]
+
+[[grid]]
+seeds = [7]
+policy = ["footprint_fifo", "request_level_fifo"]
+concurrency = [8]
+memory_budget = [16384]
+arrival_rate = [0.05]
+cache_policy = ["resident"]
+
+[[grid]]
+seeds = [8]
+policy = ["request_level_fifo", "footprint_fifo"]
+concurrency = [8]
+memory_budget = [16384]
+arrival_rate = [0.05]
+cache_policy = ["resident"]
+
+[[grid]]
+seeds = [9]
+policy = ["footprint_fifo", "request_level_fifo"]
+concurrency = [8]
+memory_budget = [16384]
+arrival_rate = [0.05]
+cache_policy = ["resident"]
+
+[[grid]]
+seeds = [10]
+policy = ["request_level_fifo", "footprint_fifo"]
+concurrency = [8]
+memory_budget = [16384]
+arrival_rate = [0.05]
+cache_policy = ["resident"]
+
+[base.run]
+seed = 1
+split = "dev"             # development workloads only; never "eval"
+warmup_s = 60
+duration_s = 540
+
+[base.workload]
+mix = "default"
+arrival_rate_per_s = 0.05
+arrival_mode = "poisson"
+tool_result_tokens = 200
+tool_delay_median_s = 1.0
+tool_delay_sigma = 0.5
+
+[base.policy]
+name = "request_level_fifo"
+concurrency = 8
+
+[base.runtime]
+kind = "llama_server"
+request_timeout_s = 900
+sample_interval_s = 0.1
+
+[base.server]
+binary = "${AGENTSERVE_ARTIFACTS}/llama.cpp/b11606/llama-server"
+model = "${AGENTSERVE_ARTIFACTS}/models/Llama-3.2-3B-Instruct-Q4_K_M.gguf"
+host = "127.0.0.1"
+port = 8094
+memory_budget = 16384
+slots = 8
+gpu_layers = 99
+cache_ram_mib = 8192
+cache_idle_slots = false
+cache_prompt = true

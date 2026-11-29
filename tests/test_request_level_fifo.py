@@ -213,3 +213,20 @@ def test_with_pinning_a_next_step_reuses_the_retained_context_that_survived_its_
         # unpinned, a new agent task's request lands on whichever slot is least
         # recently used, often one holding another task's retained context
         assert cached_tokens(pinned) > cached_tokens(unpinned)
+
+
+def test_each_request_records_the_runtimes_own_prefill_and_decode_time(tmp_path):
+    # 16k pool, 8 slots, N=8 at 2 tasks/s: some agent tasks fail with pool_exhausted
+    run_dir = run(tmp_path, arrival_rate=2.0, concurrency=8, n_slots=8, memory_budget=4096,
+                  context=1500)
+
+    requests = read_jsonl(run_dir / "requests.jsonl")
+    done = [r for r in requests if r["error"] is None]
+    failed = [r for r in requests if r["error"] is not None]
+    assert done and failed
+    # the simulated runtime reports prompt_s = uncached prompt tokens x prompt_token_s
+    for r in done:
+        uncached = r["n_prompt_tokens"] - r["n_cached_tokens"]
+        assert r["prompt_s"] == pytest.approx(uncached * 0.0002)
+        assert r["decode_s"] == pytest.approx(r["n_output_tokens"] * 0.01)
+    assert all(r["prompt_s"] is None and r["decode_s"] is None for r in failed)

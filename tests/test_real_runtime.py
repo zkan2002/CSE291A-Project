@@ -85,7 +85,7 @@ def test_short_experiment_on_the_real_server_writes_a_run_directory(server_cfg, 
     # same format as a simulated run
     sim_request_fields = {"task_id", "step", "arrived_s", "admitted_s", "first_token_s", "completed_s",
                           "n_prompt_tokens", "n_cached_tokens", "n_predict", "n_output_tokens",
-                          "slot", "error"}
+                          "slot", "error", "prompt_s", "decode_s"}
     assert set(requests[0]) == sim_request_fields
     assert json.loads((run_dir / "config.json").read_text())["runtime"]["kind"] == "llama_server"
 

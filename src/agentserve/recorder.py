@@ -37,6 +37,10 @@ class RequestRecord:
     n_output_tokens: int
     slot: int | None
     error: str | None
+    prompt_s: float | None = None
+    """The runtime's own prefill time (llama-server ``timings.prompt_ms``); None if failed."""
+    decode_s: float | None = None
+    """The runtime's own decode time (llama-server ``timings.predicted_ms``); None if failed."""
 
 
 @dataclass(frozen=True)
