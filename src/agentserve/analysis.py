@@ -10,6 +10,7 @@ directory without one is measured from t=0 to the last agent task's completion.
 - Goodput: agent tasks completed (not failed) within their task SLO
   (``slo_s`` in ``unloaded.jsonl``), per minute. ``nan`` without ``unloaded.jsonl``.
 - SLO attainment: the fraction of all agent tasks that count towards goodput.
+- Late rate: the fraction of all agent tasks that completed, but outside their task SLO.
 - Task completion latency: completion minus arrival, over completed agent tasks,
   with linearly interpolated percentiles.
 - Queueing time: admission minus proxy arrival, per model request (failed ones included).
@@ -303,6 +304,9 @@ def _task_metrics(tasks: list[dict], slos: dict | None, span_s: float) -> Metric
         "throughput_tasks_per_min": _per_min(len(completed), span_s),
         "goodput_tasks_per_min": math.nan if good is None else _per_min(len(good), span_s),
         "slo_attainment": (math.nan if good is None or not tasks else len(good) / len(tasks)),
+        # completed, but outside the task SLO: with slo_attainment and failure_rate, sums to 1
+        "late_rate": (math.nan if good is None or not tasks
+                      else (len(completed) - len(good)) / len(tasks)),
         "completion_latency_p50_s": percentile(latencies, 0.50),
         "completion_latency_p95_s": percentile(latencies, 0.95),
         "completion_latency_p99_s": percentile(latencies, 0.99),
