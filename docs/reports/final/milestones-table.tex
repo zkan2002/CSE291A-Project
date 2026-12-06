@@ -1,7 +1,7 @@
 % Milestone table of Appendix A. Input from final-report.tex ahead of the appendix so that
 % the full-width float lands on the same page as the appendix.
 \begin{table*}[t]
-\centering\small
+\centering\footnotesize
 \setlength{\tabcolsep}{3.5pt}
 \renewcommand{\arraystretch}{1.02}
 \begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{3.55cm} >{\raggedright\arraybackslash}p{1.95cm} >{\raggedright\arraybackslash}X >{\raggedright\arraybackslash}p{3.55cm}@{}}
@@ -12,14 +12,14 @@ Spec and harness (\#1--\#10) & Oct 13--14 & Pluggable admission harness $\righta
 Phase~1 sweeps, writeup (\#11) & Oct 18--Nov 4 & Baselines, bottleneck $\rightarrow$ 200 runs; report; data release & Done. Machine A failed; B pooled. \\
 Tool-delay sweep (\#12) & Nov 26--27 & Idle time vs pressure $\rightarrow$ 80 runs; 164/164 aborts over budget & Done; issue kept open. \\
 Phase~2 spec, decisions (\#13) & Nov 26--28 & One mechanism $\rightarrow$ D1--D9, ADR-0005, rule D4 fixed before data & Open: \#16 not reached. \\
-Footprint policies (\#14) & Nov 27 & Strict and bypass gates, test-first $\rightarrow$ two policies & Done. \\
-Screen 1 (\#15) & Nov 27 & Select B or C $\rightarrow$ 90 runs, pressure gate passed & Inconclusive; GPU run held. \\
+Policies, Screen 1 (\#14, \#15) & Nov 27 & Strict and bypass gates, test-first; select one $\rightarrow$ 90 runs & Done; inconclusive, GPU run held. \\
 Best $N$ at 10\,s (\#17) & Nov 27--29 & Re-tuned baselines $\rightarrow$ 100 runs, equivalence 1.014 & Done; issue open. \\
 Screen 2 (\#18) & Nov 27 & Strict vs FIFO on 30 fresh seeds $\rightarrow$ 360 runs & Inconclusive; stopping rule. \\
 Screen 3, TTL (under \#13) & Nov 27 & Can reserving context repair D1? $\rightarrow$ 540 runs & Inconclusive; D1 kept.$^\ast$ \\
 GPU diagnostic (under \#13) & Nov 29--30 & Screen~2's mechanism on GPU $\rightarrow$ 10\,+\,10 runs, replayable & Done; added after Screen~2.$^\ast$ \\
-Held-out GPU evaluation (\#16) & --- & 42 configurations, 210 runs vs FIFO, best $N$, cache policy & \textbf{Not run}: held by rule D4. \\
-Final report & Dec 1 & This document (course due dates: Oct 28, Dec 10) & Complete; \#16 gap disclosed. \\
+Held-out GPU evaluation (\#16) & --- & 42 configurations, 210 runs vs FIFO, best $N$, cache policy & Held by rule D4; reduced below. \\
+Held-out evaluation (under \#13) & Dec 5--6 & Eval seeds, two mixes, bursty, tuned $N$ $\rightarrow$ 2{,}520 sim + \tbd{30} GPU runs & \tbd{Done}; post hoc, pre-registered.$^\ast$ \\
+Final report & Dec 1--6 & This document (course due dates: Oct 28, Dec 10) & Complete; GPU scope disclosed. \\
 \bottomrule
 \end{tabularx}
 \caption{Project milestones with the repository's issue numbers. ``Done'' means the deliverable exists and its recorded checks passed. $^\ast$On an unmerged branch.}
