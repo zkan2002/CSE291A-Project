@@ -1,7 +1,7 @@
 # Final report: internal audit
 
 Internal working document, **not part of the submission**. It covers `docs/reports/final/final-report.pdf`,
-which is copied unchanged to `submission/CSE291A-Final-Report.pdf`. Audit date: 2026-12-01.
+which is copied unchanged to `submission/CSE291A-Final-Report.pdf`. Audit date: 2026-12-01; held-out evaluation rows updated 2026-12-06.
 
 ## 0. Sources of truth and how they were used
 
@@ -34,8 +34,8 @@ Status key: **Met**, **Met (disclosed gap)** (addressed honestly, but the underl
 | # | Requirement (spec text, condensed) | Where | Evidence | Status |
 | --- | --- | --- | --- | --- |
 | G1 | Report describes question, design, experimental setup, results, limitations | §1, §3, §4, §5, §6 | Section structure | Met |
-| G2 | Phase 2: completed system, comparisons against appropriate baselines, explanation of results, reproducible artifacts | §3 (policies), §5.3–5.4, §6, §7 *Reproducibility* | Tables 2–3, Fig. 3 | Met (disclosed gap: held-out GPU evaluation #16 not run, §6 (i)) |
-| G3 | Dev workloads to design, separate evaluation workloads to assess | §4 *Statistics and pre-registration*; §6 (i) | Fresh dev seeds per screen; eval seeds untouched | **Met (disclosed gap)**: no evaluation-workload results exist. Stated in §6 and Table 4. |
+| G2 | Phase 2: completed system, comparisons against appropriate baselines, explanation of results, reproducible artifacts | §3 (policies), §5.3–5.4, §6, §7 *Reproducibility* | Tables 2–3, Fig. 3 | Met. The full #16 grid was held by D4; a reduced, post-hoc held-out evaluation replaces it (§5.5, Table 4; scope in §6 (i)) |
+| G3 | Dev workloads to design, separate evaluation workloads to assess | §4 *Statistics and pre-registration*; §6 (i) | Fresh dev seeds per screen; eval seeds untouched | Met: §5.5 uses the evaluation seed stream for the first time (sim eval seeds 1–30, GPU eval seeds 1–5), pre-registered at `5ff0d12` before any eval run. |
 | G4 | Pin model, runtime, dataset, code versions | §3 *Runtime contract*, refs [1, 12, 13]; §7 branches | `configs/pins.toml` | Met |
 | G5 | Account for setup/compilation; distinguish cold start from steady state | §4 *Protocol* ("Unloaded times, cold starts and setup are measured and reported separately") | `cold_start.csv` in every report | Met (briefly; details in the Phase 1 report) |
 | G6 | Record failed runs and timeouts | §4 (every task within / late / failed); Table 3 (timeouts, pool); Table 1 (run counts) | Scorer asserts accounting per run; 0 failed attempts in every sweep | Met |
@@ -57,9 +57,9 @@ Status key: **Met**, **Met (disclosed gap)** (addressed honestly, but the underl
 | O5 | Whether retained context / reusable prefixes matter | §5.1 (caching off: 4.8× / 5.9×; offload no difference) | Met |
 | O6 | Explanation of the dominant bottleneck | §5.1, §1 contribution (1) | Met |
 | O7 | Phase 2 policy motivated by Phase 1 | §3 *Footprint admission* ("Three design decisions follow from the measurements"), §5.2 | Met |
-| O8 | Compare against FIFO and the best fixed-concurrency baseline selected on dev workloads | §5.3–5.4 (A = request-level FIFO at N = 8, Phase 1's best N at 16k for request-level); §5.2 (re-tune at 10 s) | Met on dev workloads only. The best-N-at-10 s baseline (#17) was measured but never compared, because #16 did not run (disclosed). |
+| O8 | Compare against FIFO and the best fixed-concurrency baseline selected on dev workloads | §5.3–5.4 (A = request-level FIFO at N = 8, Phase 1's best N at 16k for request-level); §5.2 (re-tune at 10 s) | Met: §5.5 compares strict against both FIFO baselines at their tuned N, including the #17 re-tuned 10 s N (A = 4, T = 8), in simulation and on the GPU. |
 | O9 | Cache-aware design must compare against a simple fixed cache policy | §5.1 (resident vs offload vs off) | The policy is not cache-aware. Resident is the fixed cache policy in every comparison. Met. |
-| O10 | Evaluate changing arrival rates and workload mixes, including where the policy gives little benefit | §5.3 (two rates, two timing models, two delays; ties and regressions shown) | **Partly met (disclosed)**: rates and delays were varied; the held-out mix and bursty arrivals were not (§6 (i)). |
+| O10 | Evaluate changing arrival rates and workload mixes, including where the policy gives little benefit | §5.3 (two rates, two timing models, two delays; ties and regressions shown) | Met in simulation (two mixes, three rates, Poisson and bursty, two delays, two budgets; Table 4 shows where strict gives no benefit or loses). The GPU covers one operating point per delay (§6 (i)). |
 | O11 | Report completed tasks, median and tail latency, throughput, peak memory, failure rates | Table 3 | Met |
 | O12 | Gains do not come from skipping tasks, shortening outputs or reducing quality | §3 (`n_predict` fixed, EOS ignored); §4 (every task counted once) | Met |
 | O13 | Account for policy overhead | §3 (< 40 µs), Table 3 (35 / 38 µs) | Met |
@@ -276,3 +276,29 @@ user's script" in the review, but its commit carries a Claude trailer, so its au
 **Verdict: ready to submit after the author confirms A3 and A4.** A2 (publishing the Phase 2 data
 release) is strongly recommended before submission, because the course asks for raw measurements
 supporting the claims.
+
+
+## Held-out evaluation (added 2026-12-06)
+
+Sources: `docs/research/heldout-eval-plan.md` (pre-registration, `5ff0d12`) and
+`docs/research/heldout-eval-results.md`. The raw outputs are gitignored, in the
+`worktree-heldout-eval` checkout:
+
+- `results/heldout-sim/score-{heldout,fewheavy}.{txt,json}`, archived as
+  `results/heldout-sim-5ff0d12.tar.gz`, SHA-256 `04f28ca2…0820855`;
+- `results/heldout-gpu-archive/score-gpu.txt` and the pod archive
+  `heldout-eval-unevxjkg0hrfgs-20261206T180207Z.tar.gz`, SHA-256 `494430da…623ef6`, verified on the
+  desktop against the archive checksum and the per-file manifest.
+
+| Where | Claim | Source | Check |
+| --- | --- | --- | --- |
+| Table 4, sim rows | 16 S−best means; bold where the CI excludes 0 | `score-{heldout,fewheavy}.json` | ✓ every cell |
+| Table 4, 32k row | 0/1/2, 2/0/1, 0/0/3, 2/0/1 | same | ✓ |
+| §5.5 | 6 of 14 above 0 and 5 below (held-out mix); few-heavy 6 above, 1 below | `score-*.txt` SUMMARY | ✓ |
+| §5.5 | 60% vs 0.2% lost context; 10.7 s queueing (16k, 0.05/s, 1 s) | `score-heldout.txt` (2617/4336, 5/3136, 10.72 s) | ✓ |
+| §5.5, abstract | GPU 10 s: +0.60 [−0.03, +1.23], 4/1/0; vs T +0.98 → [+0.37, +1.58]; pool 48 → 6, 18 late | `score-gpu.txt` | ✓ |
+| §5.5, abstract | GPU 1 s: −0.53 [−1.18, +0.13] vs T; S−A worse on 4 of 5 seeds | `score-gpu.txt` | ✓ |
+| §5.5 | GPU below simulator by 0.55 (1 s) and 0.43 (10 s) | `score-gpu.txt` (−0.525 vs +0.025; +0.600 vs +1.025) | ✓ |
+| Table 4, Sim row | +0.03; +1.03 bold (CI [+0.49, +1.56]) | `score-gpu.txt` counterpart lines | ✓ |
+| §5.5, §7 | Stage C ratio 1.012, EQUIVALENT | `stage-c/equivalence.txt` in the pod archive | ✓ |
+| App. B | 98 of 100 non-merge commits with a Claude trailer | `git log --no-merges` over all project branches, counted with this commit | ✓ |
