@@ -17,3 +17,12 @@ docs/reports/*.fdb_latexmk
 docs/reports/*.bbl
 docs/reports/*.synctex.gz
 docs/reports/*.synctex(busy)
+# LaTeX build files for docs/reports/final/final-report.tex
+docs/reports/final/*.aux
+docs/reports/final/*.log
+docs/reports/final/*.out
+docs/reports/final/*.blg
+docs/reports/final/*.fls
+docs/reports/final/*.fdb_latexmk
+docs/reports/final/*.bbl
+docs/reports/final/*.synctex.gz

@@ -1,0 +1,288 @@
+% CSE 291A Fall 2026, Option 1: final report.
+% Layout contract (checked in report-audit.md): 10 pt Times on 12 pt leading, two columns,
+% 7 in x 9 in text block centred on US letter, page numbers in the footer.
+\documentclass[10pt,twocolumn,letterpaper]{article}
+
+\usepackage[T1]{fontenc}
+\usepackage{newtxtext,newtxmath}
+% textheight is 9 in minus 3 pt so that descenders on the last line also stay inside the
+% 9 in block; the block is positioned as if it were the full 9 in (top margin 1 in).
+\usepackage[letterpaper,textwidth=7in,textheight=647.43pt,hcentering,top=1in,columnsep=0.25in,
+            footskip=0.4in,headheight=0pt,headsep=0pt]{geometry}
+\usepackage[expansion=false,protrusion=false]{microtype}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{multirow}
+\usepackage{array}
+\usepackage{tabularx}
+\usepackage{xcolor}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,fit}
+\usepackage{enumitem}
+\usepackage[font=small,labelfont=bf,skip=3pt]{caption}
+\usepackage[compact]{titlesec}
+\usepackage[numbers,sort&compress]{natbib}
+\usepackage{url}
+\usepackage[hidelinks]{hyperref}
+\usepackage[capitalise,noabbrev]{cleveref}
+\hypersetup{pdftitle={Memory-Aware Admission for Agent Serving on a Slot-Scheduled Runtime},
+            pdfauthor={Zhe Kan},pdfsubject={CSE 291A Fall 2026, Project Option 1: final report}}
+
+\titleformat{\section}{\normalfont\large\bfseries}{\thesection}{0.5em}{}
+\titleformat{\subsection}{\normalfont\normalsize\bfseries}{\thesubsection}{0.5em}{}
+\titlespacing*{\section}{0pt}{7pt plus 2pt minus 1pt}{3pt}
+\titlespacing*{\subsection}{0pt}{5pt plus 2pt minus 1pt}{2pt}
+\titlespacing*{\paragraph}{0pt}{3pt plus 1pt}{0.5em}
+\setlist{itemsep=1pt,topsep=2pt,parsep=0pt,leftmargin=1.1em}
+\setlength{\textfloatsep}{8pt plus 2pt minus 2pt}
+\setlength{\floatsep}{6pt plus 2pt minus 2pt}
+\setlength{\dbltextfloatsep}{8pt plus 2pt minus 2pt}
+\pagestyle{plain}
+\raggedbottom
+\setlength{\emergencystretch}{1em}
+
+\newcommand{\pmci}[2]{#1\,$\pm$\,#2}
+\newcommand{\ci}[2]{[#1,\,#2]}
+\newcommand{\tps}{tasks/min}
+
+\title{\vspace{-0.5em}\Large\bfseries Memory-Aware Admission for Agent Serving on a Slot-Scheduled Runtime:\\
+Overflow Aborts, Footprint Gating, and the Cost of Purged Context}
+\author{Zhe Kan\\{\normalsize CSE 291A: Systems for LLMs and AI Agents, Fall 2026 --- Project Option 1}}
+\date{\vspace{-1.2em}}
+
+\begin{document}
+\makeatletter\typeout{LAYOUTCHECK textwidth=\the\textwidth\space textheight=\the\textheight\space columnsep=\the\columnsep\space bodysize=\f@size pt baselineskip=\the\baselineskip\space family=\f@family\space oddsidemargin=\the\oddsidemargin\space topmargin=\the\topmargin\space headheight=\the\headheight\space headsep=\the\headsep\space footskip=\the\footskip\space paperheight=\the\paperheight}\makeatother
+\maketitle
+
+\begin{abstract}
+\noindent
+We study how admission decisions in front of an unmodified llama.cpp server affect completed agent work under a fixed KV-cache budget. Phase~1 shows that below 0.1 tasks/s the binding limit is the combined footprint of concurrently running requests. When the shared KV pool overflows, the runtime fails every running request at once, and no fixed concurrency limit avoids both these aborts and queueing timeouts. Phase~2 builds footprint-based admission, which gates each request on its prompt-plus-output footprint, with bounded-bypass and time-to-live variants. Under pre-registered selection rules on 65 development seeds in a calibrated simulator, no variant's goodput gain over request-level FIFO had a 95\% CI above zero. On the GPU, strict footprint admission cut pool failures from 47 to 6 of 126 tasks but lowered within-SLO completions from 79 to 48. It was worse on every seed; the simulator had predicted the opposite on four of five. Requests held at the gate lose their retained context to the runtime's idle-slot purge (87\% against 4\% for requests not held), recompute it and lengthen the queue. Admission control alone does not help on a runtime that discards idle context under pressure.
+\end{abstract}
+
+% =====================================================================
+\section{Introduction}\label{sec:intro}
+
+An LLM agent alternates model requests with tool calls. Each step's prompt extends the previous one with the model's output and a tool result, so an agent task's KV-cache footprint grows over its lifetime and is idle while a tool runs. On a memory-constrained edge machine, a serving system must decide how much of this work to admit. Admitting too much exhausts the KV cache. Admitting too little leaves the accelerator idle during tool delays. The course question for Option~1 is \emph{how admission and scheduling decisions can improve completed agent work while keeping memory use bounded}.
+
+We answer it for llama-server~\cite{llamacpp}, a widely used edge runtime that we treat as a fixed black box. Its scheduler admits by slot count only, never preempts a running sequence, and does not report KV occupancy. All our control therefore lives in an external admission proxy, which sees requests, prompt lengths and output limits but not the runtime's memory state. A policy cannot pause a request once admitted. It can only decide what to admit and when.
+
+\paragraph{Approach.} Phase~1 built a reproducible harness (workloads, proxy, simulator, instrumentation), measured two FIFO baselines on an RTX~2000~Ada GPU, and identified the bottleneck. Phase~2 designed footprint-based admission from those measurements, screened three variants in a calibrated simulator under pre-registered rules, and tested the strict variant on the GPU.
+
+\paragraph{Findings and contributions.}
+\begin{enumerate}[label=(\arabic*)]
+  \item \textbf{A characterised bottleneck.} The runtime handles KV-pool overflow by purging idle context, then failing \emph{all} running requests together. Even the best tuned concurrency loses about half of all agent tasks at 0.1~tasks/s. More memory and host-RAM offload do not fix this (\cref{sec:res-phase1}).
+  \item \textbf{A measured admission signal.} All 164 overflow aborts observed across four tool delays happened with the in-flight footprint alone over budget, which motivates gating on that footprint (\cref{sec:res-delay}).
+  \item \textbf{A negative but explained result.} Footprint admission removes pool failures in simulation and cuts them by 87\% on the GPU, yet lowers within-SLO completions there. We trace this to a purge--recompute--queueing loop that the calibrated simulator underestimates (\cref{sec:res-screen,sec:res-gpu}).
+\end{enumerate}
+
+% =====================================================================
+\section{Background and Related Work}\label{sec:related}
+
+\paragraph{KV-cache admission in serving engines.} Orca~\cite{yu2022orca} introduced iteration-level scheduling and reserves each request's maximum footprint at admission. Text Generation Inference~\cite{tgi} admits by the same full-peak token count in strict FIFO order. vLLM~\cite{kwon2023pagedattention} pages the KV cache, admits a request when its prompt blocks fit, and preempts running requests (recomputing or swapping them) when decoding runs out of blocks. SGLang~\cite{zheng2024sglang} admits against an estimate of remaining output tokens and retracts requests on overflow. Sarathi-Serve~\cite{agrawal2024sarathi} bounds prefill stalls with chunking. All of these sit inside the engine and can preempt. Ours is an external gate in front of a runtime that cannot, so an overflow cannot be undone.
+
+\paragraph{Agents and retained context.} InferCept~\cite{abhyankar2024infercept} decides whether to preserve, discard or swap a request's KV cache during a tool interception. Continuum~\cite{li2025continuum} pins an agent's KV cache for a time-to-live across tool calls. CachedAttention~\cite{gao2024cachedattention} keeps multi-turn KV caches in a host-memory hierarchy, and Agentix~\cite{luo2026agentix} schedules whole agent programs. These systems control retention inside the engine. Our TTL variant tests the idea from outside. Our bounded-bypass variant borrows from backfilling in batch schedulers, which limits how often a blocked job may be passed~\cite{mualem2001backfilling}.
+
+% =====================================================================
+\section{System Design}\label{sec:design}
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}[font=\footnotesize, node distance=4mm,
+  box/.style={draw, rounded corners=2pt, align=center, inner sep=3pt, fill=white},
+  arr/.style={-{Stealth[length=4pt]}, semithick}]
+  \node[box, minimum width=1.55cm] (wl) {Workload\\generator\\{\scriptsize open-loop}};
+  \node[box, right=8mm of wl, minimum width=2.35cm] (px) {\textbf{Admission proxy}\\FIFO queue + policy\\{\scriptsize slot pinning (\texttt{id\_slot})}\\{\scriptsize recorder}};
+  \node[box, right=8mm of px, minimum width=2.0cm] (srv) {\textbf{llama-server}\\{\scriptsize 8 slots, unified}\\{\scriptsize KV pool of $B$ tokens}};
+  \draw[arr] (wl) -- node[above, inner sep=1pt]{\scriptsize step} (px);
+  \draw[arr] (px) -- node[above, inner sep=1pt]{\scriptsize admit} (srv);
+  \draw[arr] (srv.south) |- ++(0,-0.38) -| node[pos=0.25, below]{\scriptsize output, or \emph{abort all running} on overflow} (px.south);
+  \draw[arr, dashed] (px.north) |- ++(0,0.3) -| node[pos=0.25, above]{\scriptsize tool delay (log-normal), then step $k{+}1$} (wl.north);
+\end{tikzpicture}
+\caption{Harness. Policies differ only in the proxy's admission test. On overflow, llama-server first purges idle slots one at a time, then halves its batch, then fails every running sequence.}
+\label{fig:arch}
+\end{figure}
+
+\paragraph{Runtime contract.} We pinned llama-server b11606~\cite{llamacpp} with a unified KV pool (\texttt{-{}-kv-unified}) and serve Llama-3.2-3B-Instruct Q4\_K\_M~\cite{meta2024llama32,bartowski2024gguf}. The \textbf{memory budget} $B$ is the pool's capacity in tokens (16{,}384 or 32{,}768). A pilot and a reading of the server source established its behaviour (\cref{fig:arch}). The server picks a free slot without checking that the request fits. Idle slots keep their context for reuse until the pool needs room. When the pool overflows, the server purges idle slots, then halves its batch, and finally returns ``context size exceeded'' to \emph{every} running sequence. We call this last event an \textbf{overflow abort}. It is the only mechanism by which memory pressure fails work.
+
+\paragraph{Workload.} Agent tasks arrive open-loop as a Poisson process~\cite{schroeder2006open} and come from 8 task classes: 500 or 4{,}000 starting tokens, 50 or 400 output tokens per step, and 2--3 or 8--12 steps. Each step appends its output and a 200-token tool result, then waits a log-normal tool delay (median 1\,s, $\sigma{=}0.5$). Prompts are token arrays, so each step exactly extends the previous prompt and footprints are exact. Output lengths are fixed (\texttt{n\_predict}, EOS ignored), so no policy can gain by shortening outputs. Step counts and context growth were checked against 500 SWE-agent trajectories~\cite{yang2024sweagent,nebius2024trajectories}.
+
+\paragraph{Baselines.} \textbf{Task-level FIFO} lets an agent task hold one of $N$ concurrency tokens from arrival to completion, including its tool delays. \textbf{Request-level FIFO} queues every model request separately, with at most $N$ in flight. Both pin a task to its previous slot when it is free, so that retained context can be reused.
+
+\paragraph{Footprint admission.} Let $F$ be the set of in-flight model requests, $p_q$ a request's prompt tokens and $o_q$ its \texttt{n\_predict}. The strict policy (\texttt{footprint\_fifo}) admits the head-of-line request $r$ only if
+\begin{equation}
+  |F| < N \quad\text{and}\quad \textstyle\sum_{q\in F}(p_q+o_q) \;+\; p_r+o_r \;\le\; B,
+  \label{eq:gate}
+\end{equation}
+and stops at the first request that fails, so FIFO order is preserved. Since $p+o$ bounds a request's KV use, \cref{eq:gate} makes the running requests' footprint provably fit the pool. Three design decisions follow from the measurements.
+\emph{(D1) Count in-flight requests only.} Idle retained context is not charged. Phase~1 found the runtime purges it before aborting, and charging it can make the head wait on context that is freed only when a request queued behind the head runs. The cost of D1 is that purged prefixes must be recomputed.
+\emph{(D2/D3) Bounded bypass} (\texttt{footprint\_bypass1}): while the head is blocked, the first later request that fits may pass it, at most once per blocked head, which prevents starvation.
+\emph{TTL variant} (\texttt{footprint\_ttl\_fifo}): after a step finishes, the task's retained context is also charged against $B$ until a time-to-live expires (the p90 tool delay, 1.90\,s at a 1\,s median), or until the task's next request becomes pending. This tests whether reserving idle context recovers the reuse that D1 gives up.
+The gate is $O(|F|)$ per decision. Measured decision overhead is under 40\,$\upmu$s, negligible against multi-second requests.
+
+\paragraph{Simulator.} A virtual-clock simulator reproduces the runtime's contract: slots, a shared pool, idle-slot purging and all-running aborts. It is deterministic given a seed, so it can screen policies on many seeds. We calibrated its service times to the GPU's median decode (0.017\,s per output token) and prefill (0.00048\,s per uncached prompt token). With these times it reproduces the FIFO control's pool failures at 0.025 and 0.05~tasks/s (13/56 and 37/126 tasks, against 12/56 and 41/126 on the GPU).
+
+% =====================================================================
+\section{Experimental Methodology}\label{sec:method}
+
+\begin{table}[t]
+\centering\small
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{@{}l l l r@{}}
+\toprule
+Experiment & Runtime & Dev seeds & Runs \\
+\midrule
+Phase 1 tuning, rates, caching & GPU A, B & 1--5 & 200 \\
+Tool delay 0.25--10\,s & GPU$^\dagger$ & 1--5 & 60\,+\,20 \\
+Best $N$ re-tune at 10\,s & GPU C$^\dagger$ & 1--5 & 100 \\
+Screen 1: FIFO / strict / bypass & sim & 1--5 & 90 \\
+Screen 2: FIFO / strict & sim & 6--35 & 360 \\
+Screen 3: FIFO / strict / TTL & sim & 36--65 & 540 \\
+GPU diagnostic: FIFO / strict & GPU C & 6--10 & 10\,+\,10 \\
+\bottomrule
+\end{tabular}
+\caption{Experiments, all on development workloads. $^\dagger$Pod checked against machine B before use. Screens include a default-timing copy and a 10\,s-delay copy. The 20 extra tool-delay runs are reused machine-B runs, and the 10 extra diagnostic runs are the simulator counterpart.}
+\label{tab:inventory}
+\end{table}
+
+\paragraph{Environment and controls.} All GPU runs use the same pinned server build, model file and base configuration on RunPod RTX~2000~Ada (16\,GB) pods. Results from different pods are pooled or compared only after the equivalence test of \cref{sec:experience}. The model, precision, slot count (8) and fixed cache policy (resident) do not vary across the comparisons.
+
+\paragraph{Protocol.} Each run starts a fresh server, then runs a 60\,s warm-up, an 8-minute measured window and a drain. Only agent tasks that arrive in the window are measured, and they are followed to completion. A task's \textbf{SLO} is $3\times$ its unloaded completion time on a fixed reference configuration. Its \textbf{hard timeout} is $10\times$ that time, measured from arrival. Every measured task is counted once as \emph{within SLO}, \emph{late}, or \emph{failed} (timeout or pool exhaustion), so no policy can improve a metric by dropping tasks. Unloaded times, cold starts and setup are measured and reported separately.
+
+\paragraph{Metrics.} The primary metric is \textbf{SLO-goodput}: tasks completed within SLO per minute of the measured window. We also report throughput (all completions per minute), p50 and p95 completion latency (completed tasks only), queueing, failures by cause, peak VRAM and host RAM, cached-token fraction, per-class outcomes and policy overhead.
+
+\paragraph{Statistics and pre-registration.} Seeds are the unit of replication. A seed fixes the arrival times, task classes and tool delays, so every arm sees identical tasks and comparisons are paired by seed. We never take CIs over tasks, because one abort fails several tasks together. CIs are $t$-based 95\% intervals. Each simulator screen was pre-registered before it ran, with its seeds, arms, scorer and selection rule committed to the repository. A policy qualifies for the GPU evaluation only if its pooled paired gain over FIFO has a 95\% CI above zero and its mean gain is non-negative at both 0.025 and 0.05~tasks/s. A gate first checks that FIFO loses at least 5\% of its tasks to pool failures. Each screen used fresh seeds; analyses not in the plan are labelled post hoc. Evaluation seeds and a held-out task mix are reserved for the final GPU evaluation and were never touched.
+
+% =====================================================================
+\section{Results}\label{sec:results}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{figures/fig-phase1-tuning.pdf}
+\caption{Tuning $N$ at 0.1~tasks/s, 16k budget, resident caching (machine A, 5 seeds; bars are 95\% CIs). Small $N$ fails tasks by queueing timeout, and large $N$ fails them by pool aborts. At $N{\ge}8$ the two baselines coincide because 8 slots never all fill.}
+\label{fig:phase1}
+\end{figure}
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=\textwidth]{figures/fig-phase2-strict.pdf}
+\caption{Where strict footprint admission loses. (a)~Screen~2 at 0.05~tasks/s: the per-seed paired difference falls as strict's mean admission wait grows. (b)~GPU diagnostic: strict is worse than FIFO on all five seeds, while the calibrated simulator, run on the same tasks, predicts gains on four. (c)~Returning requests in the strict arm (pooled over the five diagnostic seeds) lose their retained context almost only when they wait at the gate. Numbers above bars are the request counts per bin.}
+\label{fig:strict}
+\end{figure*}
+
+\subsection{Phase 1: the bottleneck is collective overflow}\label{sec:res-phase1}
+
+
+
+\Cref{fig:phase1} shows the two failure modes of a slot-count limit. Small $N$ queues tasks until their hard timeout. Large $N$ admits more context than the pool holds. Even at the best setting, task-level $N{=}4$ (\pmci{2.73}{0.53}~\tps), 48\% of tasks fail to pool aborts, and neighbouring settings have overlapping CIs, so tuning reaches a plateau rather than a peak. The failures are collective. That configuration had \pmci{6.4}{1.4} aborts per run, each failing 3.8 of the 4 running requests, yet the mean admitted footprint was only 52\% of the budget. Memory pressure is therefore \emph{episodic}: bursts of large requests, not sustained occupancy, cause the failures. A slot count is the wrong unit, because four short tasks and four long ones differ in footprint by an order of magnitude.
+
+Three alternatives did not remove the problem. \emph{Doubling the budget} at $N{=}4$ eliminated aborts but lowered goodput to \pmci{1.12}{0.51}, because the failures became timeouts (40\%). With 32k the best $N$ rises to 16 (\pmci{3.12}{1.18}), which still loses 44\% of tasks to aborts. \emph{Offloading idle context} to host RAM showed no detectable difference from resident caching, while \emph{disabling prompt caching} cut goodput $4.8\times$ (task-level) and $5.9\times$ (request-level). At the best $N$ on 16k, the share of tasks within SLO falls from 84\% to 70\% to 46\% as the rate rises from 0.025 to 0.05 to 0.1~tasks/s, and below 0.1/s every failure is a pool abort. Long-output, many-step tasks fail 99--100\% at task-level $N{=}4$ on 16k even though each fits the budget alone, so tuned goodput is partly bought by losing the longest work.
+
+\subsection{Tool delays and the admission signal}\label{sec:res-delay}
+
+At 16k and 0.05~tasks/s, a sweep over median tool delays of 0.25, 1, 4 and 10\,s (80 runs) found delays up to 4\,s indistinguishable from 1\,s, with every paired goodput CI including 0. At 10\,s, goodput falls by 0.33--0.68~\tps\ across all four baseline--cache combinations, and every CI excludes 0. The two baselines fail differently. Request-level FIFO ($N{=}8$) loses more tasks to aborts (41 to 60 of 126) because more tasks are alive at once, so each abort fails more requests (3.73 to 5.09 per abort). Task-level FIFO ($N{=}4$) holds slots through the longer delays, and its queueing rises by 6.6\,s. Re-tuning at 10\,s and 0.1~tasks/s moves the best $N$ on 16k from 8 to 4 (request-level) and from 4 to 8 (task-level), so the best fixed limit depends on the tool delay.
+
+The sweep also tested the admission signal. All \textbf{164 of 164} overflow aborts, drain included, happened when in-flight requests \emph{alone} exceeded $B$. None needed idle retained context to cross the budget. This supports D1: charging idle context would not have flagged any additional observed abort. This shows consistency, not prevention, which only an intervention can test.
+
+\subsection{Simulator screens: no variant qualifies}\label{sec:res-screen}
+
+\begin{table}[t]
+\centering\small
+\setlength{\tabcolsep}{1.7pt}
+\begin{tabular}{@{}l c rr rr@{}}
+\toprule
+& Pooled, primary & \multicolumn{2}{c}{Per rate} & \multicolumn{2}{c@{}}{Copies} \\
+\cmidrule(lr){3-4}\cmidrule(l){5-6}
+Contrast (seeds) & mean [95\% CI] & 0.025 & 0.05 & def. & 10\,s \\
+\midrule
+B$-$A (1--5)   & $+0.250$ \ci{$-0.15$}{$+0.65$} & $+0.33$ & $+0.18$ & $+0.41$ & $+0.75$ \\
+C$-$B (1--5)   & $+0.087$ \ci{$-0.05$}{$+0.23$} & $0.00$ & $+0.18$ & $+0.01$ & $0.00$ \\
+B$-$A (6--35)  & $-0.069$ \ci{$-0.23$}{$+0.10$} & $+0.19$ & $-0.33$ & $+0.28$ & $+0.67$ \\
+B$-$A (36--65)$^\ast$ & $+0.102$ \ci{$-0.05$}{$+0.25$} & $+0.09$ & $+0.12$ & $+0.25$ & $+0.72$ \\
+D$-$A (36--65) & $+0.037$ \ci{$-0.11$}{$+0.19$} & $+0.09$ & $-0.01$ & $+0.20$ & $+0.02$ \\
+D$-$B (36--65) & $-0.065$ \ci{$-0.10$}{$-0.03$} & $0.00$ & $-0.13$ & $-0.05$ & $-0.70$ \\
+\bottomrule
+\end{tabular}
+\caption{Paired SLO-goodput differences (\tps) in the three pre-registered simulator screens. A: request-level FIFO; B: strict footprint; C: bounded bypass; D: TTL. ``Pooled'' averages each seed over both rates. The copies change one condition (default service times; 10\,s tool delay), and their values are means. CIs are rounded to two decimals. $^\ast$Descriptive only: Screen~2's stopping rule bars a third selection test of strict.}
+\label{tab:screens}
+\end{table}
+
+In every screen (\cref{tab:screens}), strict admission did what it was designed to do: zero pool failures in every simulator run, with the in-flight footprint never above 16{,}350 of 16{,}384 tokens, and every long task completed. It did not convert this into goodput. Screen~1 was inconclusive (CI includes 0), and bypass added nothing detectable over strict. Screen~2, with 30 fresh seeds, found that strict \emph{helps} at 0.025/s (\pmci{+0.188}{0.119}) but \emph{hurts} at 0.05/s (\pmci{$-$0.325}{0.368}). There it regresses on 14 of 30 seeds, turning FIFO's 241 pool failures into 228 late tasks and 91 timeouts. This is not a power problem. The seed-to-seed SD implies that a mean of 0.165 would have qualified, and the observed mean is negative. On Screen~3's seeds strict was positive at both rates but again inconclusive (descriptive), so even the sign at 0.05/s depends on which tasks arrive.
+
+
+
+\Cref{fig:strict}a shows where the loss comes from. Post hoc, the per-seed difference correlates with strict's mean admission wait at $r{=}{-}0.88$. On the worst seeds strict queues 14--32\,s, its cached-token fraction collapses to 0.06--0.08, and 82--92\% of later steps lose their retained context. The sign of the effect also depends on the operating point. With the simulator's faster default service times, or at a 10\,s tool delay where FIFO's aborts are heavier, strict gains at both rates. Post-hoc CIs put it above zero, at \ci{$+0.18$}{$+0.38$} and \ci{$+0.52$}{$+0.81$}. These copies do not enter the selection.
+
+Screen~3 tested the obvious repair, reserving idle context for a TTL. It made things worse than strict (D$-$B \ci{$-0.101$}{$-0.028$}): queueing rose (3.80 to 4.63\,s at 0.05/s), while the cached fraction rose by only 0.4 points. The reason is structural. Almost all lost context belonged to steps that were \emph{waiting in the queue} (81--88\% loss, against 0.8--1.9\% for steps admitted at once), and the TTL releases its reservation exactly when the next request becomes pending. The reservation also rested on the proxy's belief about retained context: in the 10\,s copy it held the gate for up to 39{,}800 supposedly retained tokens, more than the pool holds.
+
+\subsection{GPU diagnostic: strict admission loses on the real runtime}\label{sec:res-gpu}
+
+\begin{table}[t]
+\centering\small
+\setlength{\tabcolsep}{3.5pt}
+\begin{tabular}{@{}l r r@{}}
+\toprule
+Metric (5 dev seeds, 126 tasks) & FIFO & Strict \\
+\midrule
+Within SLO / late / timeout / pool & 79/0/0/47 & 48/53/19/6 \\
+SLO-goodput (\tps) & \pmci{1.98}{0.89} & \pmci{1.20}{1.44} \\
+Throughput, all completions (\tps) & \pmci{1.98}{0.89} & \pmci{2.53}{1.04} \\
+Latency p50 / p95 (s, completed) & 16 / 65 & 93 / 292 \\
+Mean admission wait (s) & 0.00 & 10.6 \\
+Cached-token fraction & 0.79 & 0.36 \\
+Returning requests that lost context & 1/406 & 244/515 \\
+Long tasks completed & 8/29 & 24/29 \\
+SLO attainment, short--short--few class & 1.00 & 0.57 \\
+Peak VRAM (MiB) & 4412 & 4412 \\
+Policy overhead per decision ($\upmu$s) & 35 & 38 \\
+\bottomrule
+\end{tabular}
+\caption{GPU diagnostic at 0.05~tasks/s, 16k, $N{=}8$, 1\,s delay, machine C. Counts are totals over seeds. Rates are means $\pm$ 95\% CI half-widths over seeds.}
+\label{tab:gpu}
+\end{table}
+
+Because the screens disagreed with their sensitivity copies, we ran a pre-registered GPU diagnostic at Screen~2's losing operating point, on five of its seeds, with the same tasks also simulated. \Cref{tab:gpu} and \cref{fig:strict}b,c give the outcome. Strict reduced pool failures (47 to 6) and completed more tasks in total (101 against 79) and most long tasks, but completed far fewer \emph{within SLO}: 48 against 79, worse on every seed, with mean paired difference $-0.775$~\tps\ \ci{$-1.48$}{$-0.07$} (descriptive at $n{=}5$). The simulator predicted $-0.025$ and had the opposite sign on 4 of 5 seeds. It agreed closely in the FIFO arm (82 against 79 within SLO), so the error lies in how it treats strict's queued requests.
+
+The mechanism held on the GPU in all four pre-registered checks. Returning requests that waited more than 1\,s lost their context 87\% of the time (235/271), against 4\% (9/244) for the rest, almost always in place on their own slot (228 of 244 losses). On every seed their prefill was longer, and strict's loss rate and prefill time exceeded FIFO's. Loss rises steadily with the wait (\cref{fig:strict}c). Recomputing a lost context took 4.2\,s on the GPU against 2.4\,s in the simulator (mean of per-seed medians), roughly twice as long, and the worst seed's mean admission wait was 26.1\,s against 13.6\,s in simulation. Fairness cuts both ways. Strict completes 24 of 29 long tasks against FIFO's 8, but the short--short--few class drops from 100\% to 57\% within SLO as short requests wait behind blocked large ones. VRAM is fixed by the pool size, and policy overhead is negligible.
+
+% =====================================================================
+\section{Discussion and Limitations}\label{sec:discussion}
+\input{milestones-table}
+
+\paragraph{Why footprint admission fails here.} Gating on the in-flight footprint prevents the collective abort, but on this runtime the context of a waiting task is not protected by anything. While a returning request waits at the gate, newly admitted requests force the server to purge idle slots, and the purged task must recompute thousands of tokens of prefix when it is finally admitted. Recomputation lengthens each request's time in flight, which lengthens the queue, which exposes more idle context to purging. Strict admission therefore trades a sudden, collective loss (an abort) for a gradual one (recompute and lateness). Which is worse depends on how expensive recomputation is relative to the SLO slack. Admission and retention have to be decided together, by a component that can see retention: a runtime-side policy in the style of InferCept or Continuum, or a proxy that keeps charging a waiting task's context, charges its request only the new tokens, and infers purges from cached-token counts. This is the main future work.
+
+\paragraph{The guarantee is weaker on the real runtime.} In simulation, \cref{eq:gate} makes aborts impossible. On the GPU, six tasks still failed to aborts with the gate's own accounting within budget (post hoc), while 8{,}850--13{,}850 tokens of idle context sat in the pool. llama-server records no KV occupancy, so we cannot tell whether the cause is a late purge, fragmentation or an accounting difference. Adding KV-occupancy telemetry would settle it.
+
+\paragraph{Simulator fidelity.} The screens were run in a simulator calibrated on FIFO runs, where long re-prefills are rare. Our hypothesis, not yet tested, is that its fixed per-token prefill cost underestimates long re-prefills on a continuously batching server, which weakens the feedback loop and biased the screens toward strict. Re-calibrating prefill on strict-arm runs would test this.
+
+\paragraph{Threats to validity and gaps against the plan.} (i)~\textbf{The held-out evaluation was not run.} The pre-registered rule held it because no variant qualified, so all Phase~2 evidence is on development workloads. We did not evaluate bursty arrivals or the held-out mix. (ii)~The GPU diagnostic has five pairs at one operating point. It is a diagnosis, not an estimate of the effect elsewhere. (iii)~We used one model, one GPU type, one runtime version and a synthetic workload. The goodput metric depends on the $3\times$ SLO, so a looser SLO would credit strict's late completions. (iv)~Tasks in a run are correlated through aborts, which widens CIs (11--51 measured tasks per run).
+
+
+% =====================================================================
+\section{Project Experience}\label{sec:experience}
+
+\paragraph{Losing a machine mid-sweep.} We planned to run every compared experiment on one RunPod pod and to re-measure everything if the pod changed. Partway through the Phase~1 sweep, the host of machine~A rebooted and was then reported as failed, with 102 runs complete. Repeating them would have used most of the time left before the deadline. Two things limited the damage. The sweep runner promotes a run only once it is complete, so the reboot cost just the run in progress. And we replaced ``re-measure everything'' with an \emph{equivalence test}. One of A's configurations is re-run on the new machine~B with the same seeds, and the two machines are pooled only if B's median per-task unloaded time is within $\pm5\%$ of A's and every headline metric falls inside A's 95\% CI. B passed (ratio 1.039, about 4\% slower). We pooled under two rules: no configuration spans machines, and each machine sets its own SLOs. The test then became a standing gate. Each later pod ran it before its sweep (1.003, 1.014), which let Phase~2 reuse the Phase~1 baselines instead of re-measuring them.
+
+\paragraph{What cost time without working.} The desktop GPU we started on was shared with other work, which skewed latency and the unloaded times behind every SLO. Windows also spilled CUDA memory into host RAM instead of failing, so we moved to RunPod. Building the pinned llama.cpp on pods took several iterations (toolchain path, GPU architecture flags). In Phase~2 most of the effort went into three simulator screens (990 runs) that never selected a policy. More seeds turned an inconclusive gain into a loss, and the TTL repair made things worse. The underlying mistake was trusting a simulator calibrated on FIFO runs to rank a policy that depends on long re-prefills, which FIFO rarely produces. Ten GPU runs told us more than the three screens. A launcher bug, an unanchored process match, also left a paid pod idle for about 70 minutes.
+
+\paragraph{What worked well.} (i)~Reading the server source and probing it with a pilot before any design work, which fixed the abort contract every later design relies on. (ii)~Token-array prompts with fixed output lengths, which make footprints exact and rule out gains from shorter outputs. (iii)~Seed-paired comparisons and a deterministic simulator, so every difference can be attributed to the policy. (iv)~Pre-registering each screen with a committed, unit-tested scorer and a stopping rule, which kept us from re-running until a result looked good. (v)~Unattended pod jobs that run the equivalence gate first, then write a SHA-256-verified archive and pull it before the pod is terminated.
+
+% =====================================================================
+\section{Conclusion}\label{sec:conclusion}
+
+On a runtime that admits by slot count and fails all running requests on overflow, the binding resource is the running requests' combined footprint, and no fixed concurrency limit handles both failure modes. Footprint-based admission nearly eliminates overflow aborts, but it did not increase within-SLO work in pre-registered simulator screens and reduced it on every GPU seed. The cause is a purge--recompute--queueing feedback loop that the calibrated simulator underestimated. A memory-aware admission policy has to account for the context that waiting requests are about to lose, not only for the memory that running requests will use.
+
+\begingroup\sloppy
+\paragraph{Reproducibility.} Code, configurations, pre-registered plans, scorers and write-ups are at \url{https://github.com/zkan2002/CSE291A-Project}: Screens~1--2 on \texttt{main}, Screen~3 on \texttt{worktree-ttl-retained-arm}, the GPU diagnostic on \texttt{worktree-gpu-strict-diagnostic}. Phase~1 data are in release \texttt{phase1-data}. Phase~2 archives are identified by SHA-256 in the result documents, and \texttt{scripts/final\_report\_figures.py} regenerates \cref{fig:phase1,fig:strict} from them.\par
+\endgroup
+
+% Appendices precede the references so that body + appendices fill at most six pages.
+\appendix
+\input{appendix}
+
+{\footnotesize\sloppy
+\setlength{\bibsep}{1pt plus 0.3pt}
+\bibliographystyle{unsrtnat}
+\bibliography{references}
+}
+
+\end{document}
