@@ -1,50 +1,25 @@
 % Appendices of the final report. Dates are from the git history (commit dates, US Pacific),
 % GitHub issue records and the run logs; report-audit.md lists the evidence for each row.
 
-\begin{table*}[t]
-\centering\small
-\setlength{\tabcolsep}{3.5pt}
-\renewcommand{\arraystretch}{1.05}
-\begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{3.45cm} >{\raggedright\arraybackslash}p{1.95cm} >{\raggedright\arraybackslash}X >{\raggedright\arraybackslash}p{3.1cm}@{}}
-\toprule
-Milestone (issue) & Dates (2026) & Objective $\rightarrow$ deliverable and acceptance evidence & Status / deviation \\
-\midrule
-Spec: harness, baselines, policy seam (\#1) & Oct 13 & Controlled harness with a pluggable admission policy $\rightarrow$ spec, ADR-0001/0002, glossary & Done. Desktop GPU replaced by RunPod (ADR-0003). \\
-Harness components (\#2--\#10) & Oct 13--14 & Pilot probe, workload, simulator, baselines, real runtime, SLOs, sweeps, analysis $\rightarrow$ code and pytest suite & Done. \\
-Phase~1 sweeps, writeup (\#11; course due Oct 28) & Oct 18--Nov 4 & Baseline curves, bottleneck $\rightarrow$ 200 runs on two machines pooled after equivalence; report; data release & Done. Report committed Nov 4. \\
-Tool-delay sweep (\#12) & Nov 26--27 & Idle time vs pressure $\rightarrow$ 80 runs; pod equivalence 1.003; 164/164 aborts over budget in flight & Done. Issue open for follow-ups. \\
-Phase~2 spec and decisions (\#13) & Nov 26--28 & One mechanism $\rightarrow$ D1--D9, ADR-0005, selection rule D4 fixed before data & Open: evaluation \#16 not reached. \\
-Footprint policies (\#14) & Nov 27 & Strict and bypass gates, test-first $\rightarrow$ \texttt{footprint\_fifo}, \texttt{footprint\_bypass1} & Done. \\
-Screen 1 (\#15) & Nov 27 & Select B or C $\rightarrow$ 90 runs, pressure gate passed & Inconclusive; GPU run held. \\
-Best $N$ at 10\,s (\#17) & Nov 27--29 & Re-tuned baselines $\rightarrow$ 100 runs, equivalence 1.014, every check passed & Done; issue open. \\
-Screen 2, 30 fresh seeds (\#18) & Nov 27 & Strict vs FIFO with power $\rightarrow$ 360 runs, per-run accounting asserted & Inconclusive (mean $<$ 0); stopping rule applied. \\
-Screen 3, TTL (under \#13) & Nov 27 & Can reserving context repair D1? $\rightarrow$ 540 runs & Inconclusive; D1 kept. Unmerged branch. \\
-GPU strict diagnostic (under \#13) & Nov 29--30 & Screen~2's mechanism on the GPU $\rightarrow$ 10\,+\,10 runs; verified archive replays byte for byte & Done. Added after Screen~2. Unmerged branch. \\
-GPU evaluation, held-out workloads (\#16) & --- & 42 configurations, 210 runs vs FIFO, best $N$, fixed cache policy & \textbf{Not run}: held by rule D4. \\
-Final report (course due Dec 10) & Dec 1 & This document & Complete; \#16 gap disclosed. \\
-\bottomrule
-\end{tabularx}
-\caption{Project milestones with the repository's issue numbers. ``Done'' means the deliverable exists and its recorded checks passed.}
-\label{tab:milestones}
-\end{table*}
+
 
 \section{Project Timeline and Milestones}\label{app:timeline}
 
 \paragraph{Timeline (2026; commit dates, issue records and run logs).}
-\textbf{Oct 1--13, formulation and design:} repository created. Option~1 specification (\#1) written as a single-student project. ADR-0001 and the glossary. A pilot of the server's overflow behaviour (\#2).
+\textbf{Oct 1--13, design:} repository, Option~1 specification for a single-student project (\#1), ADR-0001, glossary, overflow pilot (\#2).
 \textbf{Oct 13--14, harness:} tickets \#3--\#10.
-\textbf{Oct 18--22, Phase~1 measurement:} move to RunPod (ADR-0003), rate calibration, then Stages A1/A2/B/D on machines A and B, pooled under ADR-0004.
-\textbf{Nov 4:} Phase~1 report and data release committed to the repository. (Course due date Oct 28; the submission date is not recorded.)
+\textbf{Oct 18--22, Phase~1 measurement:} move to RunPod (ADR-0003), rate calibration and Stage A1 on machine A. On Oct 19 machine A's host failed. The equivalence test against machine B passed, and Stages A2/B/D ran on B, pooled under ADR-0004.
+\textbf{Nov 4:} Phase~1 report and data release committed (due Oct 28; submission date unrecorded).
 \textbf{Nov 26--27, Phase~2 design:} technique survey, D1--D5 and ADR-0005, the tool-delay sweep and its review, then D6--D9.
-\textbf{Nov 27, screening:} policies (\#14), then Screens 1--3. Each was pre-registered and committed before it ran, and each ended \texttt{SELECT: INCONCLUSIVE}.
-\textbf{Nov 29--30, GPU work on machine C:} the \#17 re-tune, then the GPU diagnostic, pre-registered on Nov 29 and run 23:24--02:12 UTC.
+\textbf{Nov 27, screening:} policies (\#14), then Screens 1--3, each pre-registered before it ran and each \texttt{INCONCLUSIVE}.
+\textbf{Nov 29--30, GPU work on machine C:} the \#17 re-tune, then the GPU diagnostic (pre-registered, then run).
 \textbf{Dec 1:} final report.
 
-\paragraph{How the milestones shaped the outcome.} The pilot fixed the runtime contract that every later design assumes. The tool-delay sweep turned D1 into a measured property. Each inconclusive screen led to a narrower question (more seeds, repaired retention, simulator fidelity), which is why the project ends with a diagnosed negative result rather than a held-out evaluation (\cref{tab:milestones}).
+\paragraph{How the milestones shaped the outcome.} The pilot fixed the runtime contract. The machine-A failure produced the equivalence gate. The tool-delay sweep turned D1 into a measured property. Each inconclusive screen narrowed the question, ending in a diagnosed negative result rather than a held-out evaluation (\cref{tab:milestones}).
 
 \section{AI Contribution Disclosure}\label{app:ai}
 
-\textbf{Tools.} Claude (Anthropic) via Claude Code. 92 of the 94 non-merge commits carry a Claude co-author trailer.
-\textbf{Student-led.} The author chose Option~1 and its scope (\#1), including the constraint of an unmodified llama-server. The author settled every Phase~2 design decision, recorded with dates as ``settled with the researcher'' (D1--D9 in \#13, ADR-0005), including the selection rule before any screening data existed. The author decided each follow-up that the result documents hand back as ``for the researcher to decide'' (Screens 2--3, the GPU diagnostic), authorised all paid GPU runs, and judged which conclusions are drawn.
-\textbf{AI-assisted.} Claude implemented most of the code from the specifications and wrote and ran the tests. It ran sweeps and analyses, surveyed primary sources, drafted plans and result write-ups, and generated figures. It drafted this report from the repository's records under the author's direction. The author is responsible for the report's content.
-\textbf{Checks and corrections.} (1)~Every selection was made by a unit-tested scorer committed before its data existed. Post-hoc analyses were labelled as such and never changed \texttt{SELECT}. (2)~A review of the tool-delay overflow script found that it dropped drain-period aborts (154 against 164 events) and confirmed that the classification was unaffected. (3)~A Phase~1 claim (no task idle at aborts) was rescoped after the 10\,s data. (4)~A bug in the AI-written GPU launcher, an unanchored process match, idled the pod for about 70 minutes; it was fixed before any run. (5)~Every number here was re-derived from the frozen outputs, resolving two inconsistencies in earlier write-ups.
+\textbf{Tools.} Claude (Anthropic) via Claude Code. 92 of 94 non-merge commits carry a Claude co-author trailer.
+\textbf{Student-led.} The author chose Option~1 and its scope (\#1), including the constraint of an unmodified llama-server. The author settled every Phase~2 design decision, recorded as ``settled with the researcher'' (D1--D9 in \#13, ADR-0005), including the selection rule before any data existed. The author also decided each follow-up handed back ``for the researcher to decide'' (Screens 2--3, the GPU diagnostic), authorised all paid GPU runs, and judged which conclusions are drawn.
+\textbf{AI-assisted.} Claude implemented most of the code and tests from the specifications, ran sweeps and analyses, surveyed primary sources, and drafted plans, write-ups, figures and this report under the author's direction. The author is responsible for its content.
+\textbf{Checks and corrections.} (1)~Every selection was made by a unit-tested scorer committed before its data existed. Post-hoc analyses were labelled as such and never changed \texttt{SELECT}. (2)~A review found that the tool-delay overflow script dropped drain-period aborts (154 against 164) without changing the classification, and the 10\,s data led us to rescope a Phase~1 claim. (3)~The launcher bug of \cref{sec:experience} was in AI-written code. (4)~All numbers were re-derived from frozen outputs.

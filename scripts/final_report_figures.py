@@ -64,7 +64,7 @@ def phase1_figure(results: Path, out: Path) -> None:
         and float(r["arrival_rate_per_s"]) == 0.1
         and r["cache_policy"] == "resident"
     ]
-    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(3.4, 1.55))
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(3.4, 1.45))
     print("Phase 1, 16k, 0.1 tasks/s, resident (machine A):")
     for policy, color, marker, label in (
         ("task_level_fifo", ORANGE, "s", "Task-level FIFO"),

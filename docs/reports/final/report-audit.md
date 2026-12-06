@@ -71,7 +71,7 @@ Status key: **Met**, **Met (disclosed gap)** (addressed honestly, but the underl
 
 | # | Requirement | Verified value | Status |
 | --- | --- | --- | --- |
-| F1 | 4–6 single-spaced pages incl. figures and tables, excl. references | Body pp. 1–5 (≈ 4.6 pp.); body + both appendices = pp. 1–6; references p. 7 only | Met under both readings (section 2) |
+| F1 | 4–6 single-spaced pages incl. figures and tables, excl. references | Body pp. 1–5 (full); body + both appendices = pp. 1–6; references p. 7 only | Met under both readings (section 2) |
 | F2 | 10-pt type on 12-pt leading | Log: `bodysize=10pt baselineskip=12.0pt` | Met |
 | F3 | Two-column format | `twocolumn` class option, visual check | Met |
 | F4 | Times Roman or similar body font | `newtxtext`: TeX Gyre Termes X (Times clone); figures in Times New Roman / STIX | Met |
@@ -81,6 +81,7 @@ Status key: **Met**, **Met (disclosed gap)** (addressed honestly, but the underl
 | F8 | PDF only | `submission/` holds exactly one `.pdf` | Met |
 | F9 | Appendix "Project Timeline and Milestones" (mandatory) | Appendix A (timeline + Table 4) | Met |
 | F10 | AI contribution disclosure / appendix | Appendix B (separate from A) | Met; the author must confirm the student-led statements (action A3) |
+| F11 | "Your experience in doing the project (difficulties met, what you tried and spent a lot of time on but didn't work, what techniques/tricks worked well)" (grader, added 2026-12-05) | §7 *Project Experience*: three paragraphs (losing machine A and the equivalence test; what cost time without working; what worked well) | Met. Evidence in section 6a |
 
 ## 2. Interpretations adopted
 
@@ -88,11 +89,12 @@ Status key: **Met**, **Met (disclosed gap)** (addressed honestly, but the underl
    about appendices. Adopted interpretation: **the strict reading**. Body + both appendices must fit in
    6 pages; only references fall outside the count. To make both readings safe, the appendices are
    placed after the Conclusion and *before* the references:
-   - **Body only (lenient reading):** pp. 1–5, about 4.6 pages.
+   - **Body only (lenient reading):** pp. 1 to the top of p. 6, about 5.2 pages including §7
+     Project Experience.
    - **Body + appendices (strict reading):** exactly pp. 1–6.
    - **References:** alone on p. 7.
 
-   Cost: the body is about 4.6 pages rather than the targeted 6. Nothing mandatory was cut. The
+   Cost: the body is about 5.2 pages rather than the targeted 6. Nothing mandatory was cut. The
    Phase 1 detail is summarised, with its full tables in the Phase 1 report.
 2. **Page numbers sit outside the 9 in block.** They are centred 0.4 in below it, the usual placement
    for this block specification. All body text, figures and tables are inside the block (pixel check).
@@ -157,7 +159,7 @@ worded as such.
 | --- | --- | --- |
 | Page size | `pdfinfo` | US letter, 612 × 792 pt |
 | Total pages | `pdfinfo` | 7 |
-| Page map | `pdftotext` per page | Body: pp. 1–5 (Conclusion and Reproducibility on p. 5). Appendix A: p. 5 bottom to p. 6, with Table 4 on p. 6. Appendix B: p. 6. References: p. 7 only. |
+| Page map | `pdftotext` per page | Body: pp. 1–6 top (§7 Project Experience and §8 Conclusion on p. 5; Reproducibility at the top of p. 6). Appendices A and B with Table 4: p. 6. References: p. 7 only. |
 | Body font size / leading | `\typeout` in the log (`LAYOUTCHECK`) | 10 pt / 12.0 pt |
 | Font family | `LAYOUTCHECK family=ntxtlf`; `pdffonts` | TeX Gyre Termes X (Times); 16 fonts, all embedded and subset; no Type 3 (`\textmu` bitmaps replaced by `\upmu`) |
 | Text block | `LAYOUTCHECK` + `scripts/final_report_pdf_check.py` (100 dpi ink extents, 1 px anti-alias tolerance) | 7 in × (9 in − 3 pt); PASS on all pages; ink extent x 0.74–7.76 in, y 1.00–10.00 in; only the page number below |
@@ -199,6 +201,32 @@ grey zero line, which is deliberately achromatic and is not a series colour.
 Commit dates are US Pacific; issues #13–#18 were filed on 2026-11-28 UTC, which is 2026-11-27 evening
 Pacific. The Phase 1 *submission* date is not recorded anywhere in the repository. The report says so
 rather than assuming it.
+
+## 6a. Project Experience evidence (§7, added 2026-12-05)
+
+| Claim in §7 | Evidence |
+| --- | --- |
+| Plan was one pod, re-measure everything if it changed | ADR-0003 ("if the pod is replaced, the baselines and the tuned N are re-measured on the new one") |
+| Machine A's host rebooted, was reported failed; 102 runs complete; re-running would take most of the remaining time | ADR-0004, paragraph 1 |
+| Reboot cost only the run in progress | `docs/sweeps.md` "Crashes and checkpoints"; README asset table ("1 run killed by a host reboot") |
+| Equivalence test: same seeds on one of A's configurations, median per-task unloaded ratio within ±5%, every headline metric within A's 95% CI; B passed at 1.039, about 4% slower | ADR-0004; `agentserve.equivalence`; Phase 1 report |
+| Pooling rules: no configuration spans machines, per-machine SLOs | ADR-0004 bullets 2–3 |
+| Gate on every later pod: 1.003 (tool-delay pod), 1.014 (machine C) | `tool-delay/*.summary.txt`; `retune-n-d10/stage-c/equivalence.txt` |
+| Phase 2 reused Phase 1 baselines | Tool-delay sweep's 1 s point = 20 matched machine-B runs (#12); ADR-0004 last line |
+| Desktop GPU shared, which skewed latency and unloaded times; Windows spilled CUDA memory into RAM | ADR-0003 |
+| Pod build iterations (toolchain path, GPU architecture flags) | Commits 2026-10-18 "put nvcc on PATH …", "pass the GPU's compute capability instead of CUDA arch 'native'" |
+| Three screens, 990 runs; more seeds turned a gain into a loss; TTL made it worse | 90 + 360 + 540 runs; #15 +0.250 → #18 −0.069; TTL D − B −0.065 |
+| "Ten GPU runs told us more than the three screens" | Interpretation (author's experience), worded as such |
+| Launcher bug, about 70 minutes of idle pod | GPU-diagnostic results §1 |
+| Techniques (i)–(v) | Pilot findings; workload design (`docs/workload.md`); pre-registration commits; `scripts/*-sweep.sh` / `gpu-strict-diagnostic.sh` (equivalence gate, verified archive) |
+| Timeline: "Oct 19, machine A's host failed" | Inferred from machine A's archive name `pod-results-2026-10-19.tar.gz` and the 2026-10-19 commit adding machine B's equivalence check. The exact hour is not recorded. |
+
+**Page-budget changes made to fit §7** (no mandatory content removed):
+- The equivalence details moved from §4 to §7, and §4 now cross-references it.
+- Future work was folded into the Discussion paragraphs it belongs to.
+- The milestone table was compacted, with the same rows except that harness rows #1–#10 were merged. Its input moved into the body source so that it floats onto page 6.
+- Wording was tightened in the abstract, introduction, related work, §5 and the appendices.
+- Fig. 2's height was reduced from 1.55 in to 1.45 in. Its font sizes are unchanged, and the plotted values were re-verified as identical.
 
 ## 7. AI disclosure evidence (Appendix B)
 
