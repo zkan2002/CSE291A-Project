@@ -71,11 +71,11 @@ Status key: **Met**, **Met (disclosed gap)** (addressed honestly, but the underl
 
 | # | Requirement | Verified value | Status |
 | --- | --- | --- | --- |
-| F1 | 4–6 single-spaced pages incl. figures and tables, excl. references | Body pp. 1–5 (full); body + both appendices = pp. 1–6; references p. 7 only | Met under both readings (section 2) |
+| F1 | 4–6 single-spaced pages incl. figures and tables, excl. references | Body pp. 1–6; references pp. 6–7; appendices from p. 8 (excluded from the six pages, author's decision 2026-12-06) | Met (section 2) |
 | F2 | 10-pt type on 12-pt leading | Log: `bodysize=10pt baselineskip=12.0pt` | Met |
 | F3 | Two-column format | `twocolumn` class option, visual check | Met |
 | F4 | Times Roman or similar body font | `newtxtext`: TeX Gyre Termes X (Times clone); figures in Times New Roman / STIX | Met |
-| F5 | All text and figures within 7 in × 9 in block | `textwidth = 505.89 pt` (7 in); `textheight = 647.43 pt` (9 in − 3 pt, so last-line descenders also stay inside); top 1 in; pixel extent check PASS on all 7 pages | Met (page number placement, section 2) |
+| F5 | All text and figures within 7 in × 9 in block | `textwidth = 505.89 pt` (7 in); `textheight = 647.43 pt` (9 in − 3 pt, so last-line descenders also stay inside); top 1 in; pixel extent check PASS on all 8 pages | Met (page number placement, section 2) |
 | F6 | Pages numbered | Centred footer, 0.4 in below the block | Met |
 | F7 | Figures and tables legible in print | Section 5 | Met |
 | F8 | PDF only | `submission/` holds exactly one `.pdf` | Met |
@@ -86,16 +86,15 @@ Status key: **Met**, **Met (disclosed gap)** (addressed honestly, but the underl
 ## 2. Interpretations adopted
 
 1. **Do appendices count toward the 6-page limit?** The rule excludes only references and says nothing
-   about appendices. Adopted interpretation: **the strict reading**. Body + both appendices must fit in
-   6 pages; only references fall outside the count. To make both readings safe, the appendices are
-   placed after the Conclusion and *before* the references:
-   - **Body only (lenient reading):** pp. 1 to the top of p. 6, about 5.2 pages including §7
-     Project Experience.
-   - **Body + appendices (strict reading):** exactly pp. 1–6.
-   - **References:** alone on p. 7.
+   about appendices. The first version (Dec 1) took the strict reading and fitted body + appendices into
+   pp. 1–6. On 2026-12-06 the author decided that the Timeline and Milestones and the AI Contribution
+   Disclosure appendices are **outside** the six-page main body, so they now follow the references:
+   - **Body:** pp. 1–6, ending with §8 Conclusion and *Reproducibility* on p. 6.
+   - **References:** pp. 6–7.
+   - **Appendices A and B:** from p. 8, on a new page; Appendix A opens with the full-width Table 5.
 
-   Cost: the body is about 5.2 pages rather than the targeted 6. Nothing mandatory was cut. The
-   Phase 1 detail is summarised, with its full tables in the Phase 1 report.
+   The space this freed was used to restore material cut earlier to fit the strict reading (see
+   section 7 below), not to add new claims.
 2. **Page numbers sit outside the 9 in block.** They are centred 0.4 in below it, the usual placement
    for this block specification. All body text, figures and tables are inside the block (pixel check).
    If the grader counts the folio as "text", the alternative is a 9 in block that includes the footer.
@@ -301,4 +300,39 @@ Sources: `docs/research/heldout-eval-plan.md` (pre-registration, `5ff0d12`) and
 | §5.5 | Simulator overestimates strict's advantage by 0.55 (1 s) and 0.43 (10 s), opposite sign at 1 s | `score-gpu.txt` (−0.525 vs +0.025; +0.600 vs +1.025) | ✓ |
 | Table 4, Sim row | +0.03; +1.03 bold (CI [+0.49, +1.56]) | `score-gpu.txt` counterpart lines | ✓ |
 | §7 | Stage C ratio 1.012, EQUIVALENT | `stage-c/equivalence.txt` in the pod archive | ✓ |
-| App. B | 102 of 104 non-merge commits with a Claude trailer | `git log --no-merges` over all project branches, counted with this commit | ✓ |
+| App. B | 103 of 105 non-merge commits with a Claude trailer | `git log --no-merges` over all project branches, counted with this commit | ✓ |
+
+## 7. Restored after the appendices moved (2026-12-06)
+
+Moving Appendices A and B after the references freed about a column of the six-page body. Material
+cut earlier only for space was restored, checked against the original Dec 1 text by a word diff:
+
+- **Introduction:** "A policy cannot pause a request once admitted"; the harness components.
+- **Related work:** "so an overflow cannot be undone".
+- **Design:** the attribution "Phase 1 found" for D1; the simulator's determinism and why it matters.
+- **Methodology:** the Protocol and Environment wording.
+- **§5.1:** "tuning reaches a plateau rather than a peak"; "not sustained occupancy".
+- **§5.2:** "which only an intervention can test".
+- **§5.3:** the TTL's structural reason, and the proxy's belief about retained context.
+- **§5.4:** why the diagnostic was run; VRAM and policy overhead.
+- **§5.5:**
+  - the comparator favours the baseline;
+  - the few-heavy gain at 32k, 0.1/s, 10 s;
+  - Stage C 1.012;
+  - 345/606 returning steps that lost their context;
+  - the gaps of 0.55 and 0.43 tasks/min.
+- **§6:**
+  - KV-occupancy telemetry;
+  - "Our hypothesis, not yet tested", plus the held-out GPU evidence for it;
+  - the full scope of threat (i) and the wording of threat (iii).
+- **§7:** the full Project Experience text. "More seeds turned an inconclusive gain into a loss" was
+  rewritten to match the corrected Screen 2 claim.
+- **§8:** the explicit branch names.
+- **Figures 2 and 3:** full width again.
+- **Appendices:** the fuller timeline, "How the milestones shaped the outcome", the full AI disclosure,
+  and separate milestone rows in `\small`.
+
+**Not restored:**
+- the Dec 1 text that has since been corrected ("hurts", "not a power problem", "held / not held",
+  "rises steadily", "fixed across the comparisons");
+- "roughly twice as long", which repeats the 4.2 s against 2.4 s figures.
