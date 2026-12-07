@@ -300,7 +300,7 @@ Sources: `docs/research/heldout-eval-plan.md` (pre-registration, `5ff0d12`) and
 | §5.5 | Simulator overestimates strict's advantage by 0.55 (1 s) and 0.43 (10 s), opposite sign at 1 s | `score-gpu.txt` (−0.525 vs +0.025; +0.600 vs +1.025) | ✓ |
 | Table 4, Sim row | +0.03; +1.03 bold (CI [+0.49, +1.56]) | `score-gpu.txt` counterpart lines | ✓ |
 | §7 | Stage C ratio 1.012, EQUIVALENT | `stage-c/equivalence.txt` in the pod archive | ✓ |
-| App. B | 105 of 107 non-merge commits with a Claude trailer | `git log --no-merges` over all project branches, counted with this commit | ✓ |
+| App. B | 106 of 108 non-merge commits with a Claude trailer | `git log --no-merges` over all project branches, counted with this commit | ✓ |
 
 ## 7. Restored after the appendices moved (2026-12-06)
 
@@ -311,7 +311,7 @@ cut earlier only for space was restored, checked against the original Dec 1 text
 - **Related work:** "so an overflow cannot be undone".
 - **Design:** the attribution "Phase 1 found" for D1; the simulator's determinism and why it matters.
 - **Methodology:** the Protocol and Environment wording.
-- **§5.1:** "tuning reaches a plateau rather than a peak"; "not sustained occupancy".
+- **§5.1:** "not sustained occupancy". ("Tuning reaches a plateau" was restored, then replaced on 2026-12-06 by the paired comparison: N=4 − N=2 = +2.15 [+1.75, +2.55], N=4 − N=8 = +0.15 [−0.20, +0.50], from `results/phase1/report-a/runs.csv`.)
 - **§5.2:** "which only an intervention can test".
 - **§5.3:** the TTL's structural reason, and the proxy's belief about retained context.
 - **§5.4:** why the diagnostic was run; VRAM and policy overhead.
