@@ -6,7 +6,7 @@ This repository contains the experiment harness, both phases of the study and th
 
 - **Final report (PDF):** [`docs/reports/final/final-report.pdf`](docs/reports/final/final-report.pdf), also submitted as [`submission/CSE291A-Final-Report.pdf`](submission/CSE291A-Final-Report.pdf). It covers Phase 1 and Phase 2. The LaTeX source is in [`docs/reports/final/`](docs/reports/final/).
 - **Phase 1 report (PDF):** [`docs/reports/phase1-report.pdf`](docs/reports/phase1-report.pdf). It is a 2-page report followed by appendices with the full method, results, limitations, reproducibility instructions and supplementary tables. The LaTeX source is [`docs/reports/phase1-report.tex`](docs/reports/phase1-report.tex), with the appendices in [`phase1-details.tex`](docs/reports/phase1-details.tex) and the generated [`phase1-appendix.tex`](docs/reports/phase1-appendix.tex).
-- **Raw data:** GitHub release [`phase1-data`](https://github.com/zkan2002/CSE291A-Project/releases/tag/phase1-data). It holds every sweep run's logs, configs and metadata; see [Data](#data).
+- **Raw data:** GitHub releases [`phase1-data`](https://github.com/zkan2002/CSE291A-Project/releases/tag/phase1-data) and [`phase2-data`](https://github.com/zkan2002/CSE291A-Project/releases/tag/phase2-data). They hold every sweep run's logs, configs and metadata; see [Data](#data).
 
 ## Phase 1 in brief
 
@@ -19,12 +19,24 @@ We ran two FIFO baselines with fixed concurrency on llama.cpp b11606 with Llama-
 
 The report gives the evidence, the limitations, and an AI-use statement.
 
+## Phase 2 in brief
+
+Footprint-based admission admits a model request only if its prompt-plus-output footprint, added to that of the requests already in flight, fits the memory budget ([ADR-0005](docs/adr/0005-footprint-admission-and-bounded-bypass.md)). Three variants were tested: strict FIFO, bounded bypass (a blocked head can be overtaken once) and TTL-retained (an idle task's context still counts for a time-to-live). Every experiment was pre-registered in [`docs/research/`](docs/research/) before it ran.
+
+- **Simulator screens.** Across three screens on 65 development seeds, no variant's goodput gain over request-level FIFO had a 95% CI above zero (`SELECT: INCONCLUSIVE` each time).
+- **The GPU disagrees with the simulator.** On the GPU, strict admission cut pool failures from 47 to 6 of 126 tasks but lowered within-SLO completions from 79 to 48. It was worse on every seed; the simulator had predicted the opposite on four of five.
+- **Why:** returning requests that wait more than 1 s at the gate lose their retained context to the runtime's idle-slot purge (87%, against 4% for shorter waits) and must recompute it.
+- **Held-out evaluation** against the tuned baselines: strict beat the best baseline in 6 of 14 simulated configurations and lost in 5. On the GPU it was worse at a 1 s tool delay on 4 of 5 seeds and better at 10 s (+0.60 tasks/min); neither 95% CI excludes 0.
+
+A memory-aware admission policy has to account for the context that waiting requests are about to lose, not only for the memory that running requests will use.
+
 ## Repository layout
 
 ```
 src/agentserve/       the harness (Python package)
   workload.py           synthetic agent tasks: 8 task classes, token-array prompts, open-loop arrivals
-  proxy.py, policy.py   admission proxy and policies (task-level and request-level FIFO)
+  proxy.py, policy.py   admission proxy and policies: task- and request-level FIFO (Phase 1);
+                        footprint_fifo, footprint_bypass1, footprint_ttl_fifo (Phase 2)
   runtime.py            the runtime interface; simulated.py (virtual-clock model of llama-server)
                         and llama_runtime.py / llama_api.py (the real server over HTTP)
   server.py             launches the pinned llama-server from a config
@@ -71,7 +83,9 @@ uv run pytest                 # fast suite on the simulated runtime
 
 ## Data
 
-The raw results are attached to the release [`phase1-data`](https://github.com/zkan2002/CSE291A-Project/releases/tag/phase1-data), not stored in the Git tree (`results/` is ignored). They are the source of truth for every number in the report.
+The raw results are attached to two GitHub releases, not stored in the Git tree (`results/` is ignored). They are the source of truth for every number in the reports.
+
+### Phase 1: release [`phase1-data`](https://github.com/zkan2002/CSE291A-Project/releases/tag/phase1-data)
 
 | Asset | Machine | Size | Contents |
 | --- | --- | --- | --- |
@@ -100,7 +114,29 @@ Each run directory holds:
 
 [`docs/run-directory.md`](docs/run-directory.md) documents every file and metric. The analysis leaves out machine A's interrupted run and the two finished seeds of that configuration, which was re-run in full on machine B ([ADR-0004](docs/adr/0004-pool-results-across-equivalent-machines.md)).
 
-## Reproducing the report's tables and figures (no GPU)
+### Phase 2: release [`phase2-data`](https://github.com/zkan2002/CSE291A-Project/releases/tag/phase2-data)
+
+Eight archives, with SHA-256 checksums in `phase2-archives.sha256`. The release notes list each archive's issue, runtime, run count and the commit it was produced at.
+
+| Asset | Runtime | Contents |
+| --- | --- | --- |
+| `tool-delay-sweep-*.tar.gz` | GPU | Tool-delay sweep (median 0.25 / 1 / 4 / 10 s), 60 runs plus the equivalence check |
+| `retune-n-d10-*.tar.gz` | GPU | Best-N re-tune of both FIFO baselines at a 10 s tool delay, 100 runs |
+| `screen1-sim-pilot-*.tar.gz` | simulator | Screen 1: FIFO / strict / bypass, dev seeds 1–5 |
+| `screen2-strict-pilot-*.tar.gz` | simulator | Screen 2: FIFO / strict, dev seeds 6–35 |
+| `screen3-ttl-pilot-*.tar.gz` | simulator | Screen 3: FIFO / strict / TTL, dev seeds 36–65 |
+| `gpu-strict-diag-*.tar.gz` | GPU + simulator | GPU diagnostic: FIFO / strict, dev seeds 6–10, with simulator counterparts |
+| `heldout-sim-*.tar.gz` | simulator | Held-out evaluation, 2,520 runs on evaluation seeds 1–30 |
+| `heldout-eval-*.tar.gz` | GPU | Held-out evaluation, 30 runs at 1 s and 10 s tool delays, evaluation seeds 1–5 |
+
+```sh
+gh release download phase2-data -R zkan2002/CSE291A-Project -D phase2-archives
+cd phase2-archives && sha256sum -c phase2-archives.sha256
+for f in *.tar.gz; do mkdir -p "${f%.tar.gz}" && tar -xzf "$f" -C "${f%.tar.gz}"; done
+cd ..
+```
+
+## Reproducing the Phase 1 tables and figures (no GPU)
 
 With the archives in `phase1-archives/`:
 
@@ -126,6 +162,41 @@ To rebuild the PDF:
 ```sh
 cd docs/reports && latexmk -pdf phase1-report.tex
 ```
+
+## Reproducing the Phase 2 scores and the final report (no GPU)
+
+Every Phase 2 policy and scorer is on `main`. With the archives extracted as above (`A=phase2-archives`):
+
+```sh
+# Simulator screens (each prints its pre-registered checks and SELECT: ...):
+uv run python scripts/phase2_pilot_score.py $A/screen2-strict-pilot-2a87d2e/phase2-strict-pilot/run1/pilot --select-strict --seeds 30
+uv run python scripts/phase2_pilot_score.py $A/screen3-ttl-pilot-9e5247a/phase2-ttl-pilot/run1/pilot --select-ttl --seeds 30
+
+# Held-out evaluation, GPU paired with the simulator on the same seeds:
+uv run python scripts/heldout_eval_score.py \
+    $A/heldout-eval-unevxjkg0hrfgs-20261206T180207Z/heldout-eval/d10 \
+    $A/heldout-eval-unevxjkg0hrfgs-20261206T180207Z/heldout-eval/d1 \
+    --counterpart $A/heldout-sim-5ff0d12/heldout-sim/heldout-poisson
+
+# Held-out evaluation, simulator (held-out mix; use fewheavy-* for the changed mix):
+uv run python scripts/heldout_eval_score.py \
+    $A/heldout-sim-5ff0d12/heldout-sim/heldout-poisson $A/heldout-sim-5ff0d12/heldout-sim/heldout-bursty
+
+# Tool-delay overflow classification:
+uv run python scripts/tool_delay_overflow.py \
+    --root $A/tool-delay-sweep-3phlqd4m1kbcuw-20261127T164221Z/workspace/results
+```
+
+The simulator runs are deterministic, so they can also be regenerated from their configs with the runner scripts (`scripts/phase2-{sim,strict,ttl}-pilot.sh OUT_DIR`).
+
+The final report's figures come from `scripts/final_report_figures.py --results <results-dir>`; its docstring lists the inputs it reads. To rebuild and check the PDF:
+
+```sh
+cd docs/reports/final && latexmk -pdf final-report.tex && cd ../../..
+uv run python scripts/final_report_pdf_check.py docs/reports/final/final-report.pdf   # page layout vs the course rules
+```
+
+[`docs/reports/final/report-audit.md`](docs/reports/final/report-audit.md) traces every number in the report to its raw source.
 
 ## Running experiments
 
@@ -154,7 +225,9 @@ uv run agentserve sweep configs/phase1-dev-b.toml    --out results/phase1/machin
 bash scripts/phase1-analysis.sh
 ```
 
-Results on other hardware will differ in absolute numbers. Appendix F of the report explains how to compare them with these results.
+Results on other hardware will differ in absolute numbers. Appendix F of the Phase 1 report explains how to compare them with these results.
+
+**Phase 2 GPU runs** each have a pod script that gates on an equivalence check with machine B, then runs and archives the sweep: `scripts/tool-delay-sweep.sh`, `scripts/retune-n-delay10.sh`, `scripts/gpu-strict-diagnostic.sh` and `scripts/heldout-eval-gpu.sh`. Usage is in each script's header. `scripts/pull-results.sh` copies results off the pod on a schedule while a sweep runs.
 
 ### Configs
 
@@ -187,10 +260,10 @@ Project vocabulary is in [`GLOSSARY.md`](GLOSSARY.md).
 
 ## License
 
-The code and data in this repository, and the `phase1-data` release, are available under the [MIT License](LICENSE).
+The code and data in this repository, and the `phase1-data` and `phase2-data` releases, are available under the [MIT License](LICENSE).
 
 ## Status
 
 - **Phase 1 is complete:** the harness, both baselines, the sweeps, the analysis and the report.
 - **Phase 2 is complete:** footprint-based admission with strict, bounded-bypass and TTL-retained variants; three pre-registered simulator screens, a GPU diagnostic and a held-out evaluation. Each experiment's plan and result are in [`docs/research/`](docs/research/). Strict admission cut pool failures, but no variant raised within-SLO completions by an amount whose 95% CI excludes 0; see the [final report](docs/reports/final/final-report.pdf).
-- All work is merged into `main`. The final report's reproducibility paragraph names the branches each part was developed on; their commits are all reachable from `main`.
+- All work is merged into `main`. The final report's reproducibility paragraph names the branches each part was developed on (`worktree-ttl-retained-arm`, `worktree-gpu-strict-diagnostic`, `worktree-heldout-eval`); those branches are now tags of the same name at the same commits.
