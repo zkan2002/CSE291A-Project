@@ -2,9 +2,10 @@
 
 CSE 291A (Fall 2026), Option 1: *how can admission and scheduling decisions improve completed agent work while keeping memory use bounded?*
 
-This repository contains the experiment harness, the Phase 1 study and its report. The harness drives synthetic agent workloads through an admission proxy in front of an unmodified llama.cpp server, then measures goodput, latency, failures and memory.
+This repository contains the experiment harness, both phases of the study and their reports. The harness drives synthetic agent workloads through an admission proxy in front of an unmodified llama.cpp server, then measures goodput, latency, failures and memory.
 
-- **Report (PDF):** [`docs/reports/phase1-report.pdf`](docs/reports/phase1-report.pdf). It is a 2-page report followed by appendices with the full method, results, limitations, reproducibility instructions and supplementary tables. The LaTeX source is [`docs/reports/phase1-report.tex`](docs/reports/phase1-report.tex), with the appendices in [`phase1-details.tex`](docs/reports/phase1-details.tex) and the generated [`phase1-appendix.tex`](docs/reports/phase1-appendix.tex).
+- **Final report (PDF):** [`docs/reports/final/final-report.pdf`](docs/reports/final/final-report.pdf), also submitted as [`submission/CSE291A-Final-Report.pdf`](submission/CSE291A-Final-Report.pdf). It covers Phase 1 and Phase 2. The LaTeX source is in [`docs/reports/final/`](docs/reports/final/).
+- **Phase 1 report (PDF):** [`docs/reports/phase1-report.pdf`](docs/reports/phase1-report.pdf). It is a 2-page report followed by appendices with the full method, results, limitations, reproducibility instructions and supplementary tables. The LaTeX source is [`docs/reports/phase1-report.tex`](docs/reports/phase1-report.tex), with the appendices in [`phase1-details.tex`](docs/reports/phase1-details.tex) and the generated [`phase1-appendix.tex`](docs/reports/phase1-appendix.tex).
 - **Raw data:** GitHub release [`phase1-data`](https://github.com/zkan2002/CSE291A-Project/releases/tag/phase1-data). It holds every sweep run's logs, configs and metadata; see [Data](#data).
 
 ## Phase 1 in brief
@@ -33,11 +34,17 @@ src/agentserve/       the harness (Python package)
   analysis.py, report.py   metrics with 95% CIs, tables and plots
   equivalence.py, best_n.py  machine-equivalence check and best-N selection
   pilot.py              the KV-pool overflow probe
+  cli.py, config.py     the `agentserve` command line; typed access to experiment configs
+  clock.py              wall-clock or virtual-clock driving of an experiment
+  run_metadata.py       what a real run measured on (llama.cpp build, model hash, driver, commit)
 tests/                pytest suite (simulated runtime by default; real server opt-in)
 configs/              experiment, sweep and pin configs (see below)
-scripts/              pod setup, Phase 1 stage scripts, data extraction and analysis
+scripts/              pod setup, Phase 1 and Phase 2 stage scripts, scorers, data extraction and analysis
+submission/           the submitted final report PDF
 docs/
   reports/              Phase 1 report (PDF, LaTeX, generated appendix and tables, figures)
+  reports/final/        final report (PDF, LaTeX, figures, audit of every number)
+  research/             Phase 2 pre-registered plans and their results, one pair per experiment
   environment.md        pinned environment, RunPod setup, running experiments
   run-directory.md      what each run writes, and every metric's definition
   sweeps.md, workload.md   sweep format; workload design and its justification
@@ -160,6 +167,11 @@ Results on other hardware will differ in absolute numbers. Appendix F of the rep
 | `calibrate-rates.toml` | Arrival-rate calibration on the sweep GPU |
 | `phase1-dev.toml`, `phase1-dev-b.toml` | The Phase 1 sweeps on machines A and B |
 | `pins.toml` | Pinned llama.cpp, model and machine details |
+| `tool-delay-*.toml` | Tool-delay sweep (idle periods against memory pressure) |
+| `phase2-{sim,strict,ttl}-*.toml` | Phase 2 simulator screens 1–3 (bounded bypass, strict, TTL-retained) |
+| `phase2-retune-n-delay10.toml` | Re-tune of each FIFO baseline's best N at a 10 s tool delay |
+| `gpu-strict-diagnostic*.toml` | GPU diagnostic of strict footprint admission on dev workloads |
+| `heldout-*.toml`, `heldout-gpu/` | Held-out evaluation against the tuned baselines (simulator and GPU) |
 
 ## Design decisions
 
@@ -169,6 +181,7 @@ Recorded as ADRs in [`docs/adr/`](docs/adr/):
 2. The desktop GPU, superseded by (3).
 3. Experiments run on a RunPod RTX 2000 Ada.
 4. Results from two machines are pooled only after an equivalence check.
+5. Footprint admission counts in-flight requests only, and a blocked head can be bypassed once.
 
 Project vocabulary is in [`GLOSSARY.md`](GLOSSARY.md).
 
@@ -179,4 +192,5 @@ The code and data in this repository, and the `phase1-data` release, are availab
 ## Status
 
 - **Phase 1 is complete:** the harness, both baselines, the sweeps, the analysis and the report.
-- **Phase 2 (due Dec 10, 2026) is not started.** It is the footprint-based admission policy proposed in Section 3 and Appendix D of the report. It will be evaluated against the tuned baselines on evaluation workloads, after a sustained-capacity measurement and an equivalence check on the new machine.
+- **Phase 2 is complete:** footprint-based admission with strict, bounded-bypass and TTL-retained variants; three pre-registered simulator screens, a GPU diagnostic and a held-out evaluation. Each experiment's plan and result are in [`docs/research/`](docs/research/). Strict admission cut pool failures, but no variant raised within-SLO completions by an amount whose 95% CI excludes 0; see the [final report](docs/reports/final/final-report.pdf).
+- All work is merged into `main`. The final report's reproducibility paragraph names the branches each part was developed on; their commits are all reachable from `main`.
