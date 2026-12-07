@@ -93,7 +93,7 @@ We answer it for llama-server~\cite{llamacpp}, a widely used edge runtime that w
   arr/.style={-{Stealth[length=4pt]}, semithick}]
   \node[box, minimum width=1.55cm] (wl) {Workload\\generator\\{\scriptsize open-loop}};
   \node[box, right=8mm of wl, minimum width=2.35cm] (px) {\textbf{Admission proxy}\\FIFO queue + policy\\{\scriptsize slot pinning (\texttt{id\_slot})}\\{\scriptsize recorder}};
-  \node[box, right=8mm of px, minimum width=2.0cm] (srv) {\textbf{llama-server}\\{\scriptsize 8 slots, unified}\\{\scriptsize KV pool of $B$ tokens}};
+  \node[box, right=8mm of px, minimum width=2.0cm] (srv) {\textbf{llama-server}\\{\scriptsize $N$ slots, unified}\\{\scriptsize KV pool of $B$ tokens}};
   \draw[arr] (wl) -- node[above, inner sep=1pt]{\scriptsize step} (px);
   \draw[arr] (px) -- node[above, inner sep=1pt]{\scriptsize admit} (srv);
   \draw[arr] (srv.south) |- ++(0,-0.38) -| node[pos=0.25, below]{\scriptsize output, or \emph{abort all running} on overflow} (px.south);
@@ -148,7 +148,7 @@ Held-out: A / T / S at 10\,s, 1\,s & GPU D$^\dagger$ & eval 1--5 & 30 \\
 \label{tab:inventory}
 \end{table}
 
-\paragraph{Environment and controls.} All GPU runs use the same pinned server build, model file and base configuration on RunPod RTX~2000~Ada (16\,GB) pods. Results from different pods are pooled or compared only after the equivalence test of \cref{sec:experience}. The model and precision never vary. Phase~1 varied the cache policy (\cref{sec:res-phase1}); every Phase~2 policy comparison uses resident caching and 8 slots, or $N$ for a tuned baseline.
+\paragraph{Environment and controls.} All GPU runs use the same pinned server build, model file and base configuration on RunPod RTX~2000~Ada (16\,GB) pods. Results from different pods are pooled or compared only after the equivalence test of \cref{sec:experience}. The model and precision never vary. Phase~1 varied the cache policy (\cref{sec:res-phase1}); every Phase~2 policy comparison uses resident caching, and each arm has as many slots as its concurrency cap $N$: 8 in the screens and the diagnostic; in the held-out evaluation, the tuned $N$ for a baseline and 8 (16 at 32k) for strict.
 
 \paragraph{Protocol.} Each run starts a fresh server, then runs a 60\,s warm-up, an 8-minute measured window and a drain. Only agent tasks that arrive in the window are measured, and they are followed to completion. A task's \textbf{SLO} is $3\times$ its unloaded completion time on a fixed reference configuration. Its \textbf{hard timeout} is $10\times$ that time, measured from arrival. Every measured task counts once as \emph{within SLO}, \emph{late}, or \emph{failed} (timeout or pool exhaustion), so no policy can improve a metric by dropping tasks. Unloaded times, cold starts and setup are measured and reported separately.
 
