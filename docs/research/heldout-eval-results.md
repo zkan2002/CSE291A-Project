@@ -145,13 +145,14 @@ The simulator predicted a gain of +1.03, with its CI above 0. The GPU gain is sm
 so the simulator's direction holds at 10 s but its size does not.
 
 **Q4 (1 s replication): prediction met.** S−A < 0 on 4 of 5 seeds, mean −0.45. Against the best
-1 s baseline (T, N = 4), S−best is −0.53 [−1.18, +0.13]. As in the diagnostic, strict loses
-within-SLO work at 1 s, and it does so on held-out workloads too. The CI includes 0 at n = 5.
+1 s baseline (T, N = 4), S−best is −0.53 [−1.18, +0.13]. As in the diagnostic, strict's mean
+within-SLO goodput is lower at 1 s, now on held-out workloads too; the CI includes 0 at n = 5.
 
 **Q5 (simulator fidelity): prediction not met.** The predicted agreement was at most 2 of 5 at
 1 s; the observed agreement was 3 of 5 at 1 s and 4 of 5 at 10 s. The GPU is nevertheless below
 the simulator at both delays: by 0.55 tasks/min at 1 s (−0.53 against +0.03) and by 0.43 at
-10 s (+0.60 against +1.03). This is consistent with the simulator's bias towards strict.
+10 s (+0.60 against +1.03). At 1 s the simulator's mean also has the opposite sign to the
+GPU's. This is consistent with the simulator's bias towards strict.
 
 **Gate guarantee on the real runtime.** Strict still had pool failures on the GPU: 6 at 10 s
 and 3 at 1 s. Simulated runs have none. This matches the diagnostic's finding (§6 of the
@@ -159,9 +160,10 @@ report).
 
 ### Overall
 
-On held-out workloads, the GPU means point the same way as the simulator's at both delays:
-above zero at 10 s and below zero at 1 s, against FIFO baselines at their own tuned N. Neither
-GPU contrast against the best tuned baseline clears zero with five seeds. The answer to "does
+On the same five held-out seeds, the simulator overestimated strict admission's goodput
+advantage at both delays and predicted the opposite sign at 1 s (+0.03 against the GPU's
+−0.53); at 10 s both are positive (+1.03 and +0.60). Neither GPU contrast against the best
+tuned baseline clears zero with five seeds. The answer to "does
 footprint admission beat the best tuned fixed limit?" therefore depends on the tool delay. It
 does not beat it at 1 s, and at 10 s it is better by an amount that five seeds cannot separate
 from zero.

@@ -298,7 +298,7 @@ Sources: `docs/research/heldout-eval-plan.md` (pre-registration, `5ff0d12`) and
 | §5.5 | 60% vs 0.2% lost context; 10.7 s queueing (16k, 0.05/s, 1 s) | `score-heldout.txt` (2617/4336, 5/3136, 10.72 s) | ✓ |
 | §5.5, abstract | GPU 10 s: +0.60 [−0.03, +1.23], 4/1/0; vs T +0.98 → [+0.37, +1.58]; pool 48 → 6, 18 late | `score-gpu.txt` | ✓ |
 | §5.5, abstract | GPU 1 s: −0.53 [−1.18, +0.13] vs T; S−A worse on 4 of 5 seeds | `score-gpu.txt` | ✓ |
-| §5.5 | GPU below simulator by 0.55 (1 s) and 0.43 (10 s) | `score-gpu.txt` (−0.525 vs +0.025; +0.600 vs +1.025) | ✓ |
+| §5.5 | Simulator overestimates strict's advantage by 0.55 (1 s) and 0.43 (10 s), opposite sign at 1 s | `score-gpu.txt` (−0.525 vs +0.025; +0.600 vs +1.025) | ✓ |
 | Table 4, Sim row | +0.03; +1.03 bold (CI [+0.49, +1.56]) | `score-gpu.txt` counterpart lines | ✓ |
-| §5.5, §7 | Stage C ratio 1.012, EQUIVALENT | `stage-c/equivalence.txt` in the pod archive | ✓ |
-| App. B | 101 of 103 non-merge commits with a Claude trailer | `git log --no-merges` over all project branches, counted with this commit | ✓ |
+| §7 | Stage C ratio 1.012, EQUIVALENT | `stage-c/equivalence.txt` in the pod archive | ✓ |
+| App. B | 102 of 104 non-merge commits with a Claude trailer | `git log --no-merges` over all project branches, counted with this commit | ✓ |
