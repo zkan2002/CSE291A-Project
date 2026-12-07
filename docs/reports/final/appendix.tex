@@ -23,7 +23,7 @@
 
 \section{AI Contribution Disclosure}\label{app:ai}
 
-\textbf{Tools.} Claude (Anthropic) via Claude Code. 109 of 111 non-merge commits carry a Claude co-author trailer.
+\textbf{Tools.} Claude (Anthropic) via Claude Code. 110 of 112 non-merge commits carry a Claude co-author trailer.
 \textbf{Student-led.} The author chose Option~1 and its scope (\#1), including the constraint of an unmodified llama-server. The author settled every Phase~2 design decision, recorded as ``settled with the researcher'' (D1--D9 in \#13, ADR-0005), including the selection rule before any data existed. The author also decided each follow-up handed back ``for the researcher to decide'' (Screens 2--3, the GPU diagnostic, the held-out evaluation), authorised all paid GPU runs, and judged which conclusions are drawn.
 \textbf{AI-assisted.} Claude implemented most of the code and tests from the specifications, ran sweeps and analyses, surveyed primary sources, and drafted plans, write-ups, figures and this report under the author's direction. The author is responsible for its content.
 \textbf{Checks and corrections.} (1)~Every selection and evaluation was made by a unit-tested scorer committed before its data existed. Post-hoc analyses were labelled as such and never changed \texttt{SELECT}. (2)~A review found that the tool-delay overflow script dropped drain-period aborts (154 against 164) without changing the classification, and the 10\,s data led us to rescope a Phase~1 claim. (3)~The launcher bug of \cref{sec:experience} was in AI-written code. (4)~All numbers were re-derived from frozen outputs, and a review of the draft led us to correct several claims that went beyond their confidence intervals.
