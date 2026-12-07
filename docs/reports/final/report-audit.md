@@ -301,4 +301,4 @@ Sources: `docs/research/heldout-eval-plan.md` (pre-registration, `5ff0d12`) and
 | §5.5 | GPU below simulator by 0.55 (1 s) and 0.43 (10 s) | `score-gpu.txt` (−0.525 vs +0.025; +0.600 vs +1.025) | ✓ |
 | Table 4, Sim row | +0.03; +1.03 bold (CI [+0.49, +1.56]) | `score-gpu.txt` counterpart lines | ✓ |
 | §5.5, §7 | Stage C ratio 1.012, EQUIVALENT | `stage-c/equivalence.txt` in the pod archive | ✓ |
-| App. B | 99 of 101 non-merge commits with a Claude trailer | `git log --no-merges` over all project branches, counted with this commit | ✓ |
+| App. B | 100 of 102 non-merge commits with a Claude trailer | `git log --no-merges` over all project branches, counted with this commit | ✓ |

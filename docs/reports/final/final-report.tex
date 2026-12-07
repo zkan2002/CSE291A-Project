@@ -148,7 +148,7 @@ Held-out: A / T / S at 10\,s, 1\,s & GPU D$^\dagger$ & eval 1--5 & 30 \\
 \label{tab:inventory}
 \end{table}
 
-\paragraph{Environment and controls.} All GPU runs use the same pinned server build, model file and base configuration on RunPod RTX~2000~Ada (16\,GB) pods. Pods are pooled or compared only after the equivalence test of \cref{sec:experience}. The model, precision and fixed cache policy (resident) do not vary across the comparisons. The slot count is 8, or $N$ for a tuned baseline.
+\paragraph{Environment and controls.} All GPU runs use the same pinned server build, model file and base configuration on RunPod RTX~2000~Ada (16\,GB) pods. Pods are pooled or compared only after the equivalence test of \cref{sec:experience}. Model and precision never vary. Phase~1 varied the cache policy (\cref{sec:res-phase1}); every Phase~2 policy comparison uses resident caching and 8 slots, or $N$ for a tuned baseline.
 
 \paragraph{Protocol.} Each run starts a fresh server, then runs a 60\,s warm-up, an 8-minute measured window and a drain. Tasks arriving in the window are measured and followed to completion. A task's \textbf{SLO} is $3\times$ its unloaded completion time on a fixed reference configuration. Its \textbf{hard timeout} is $10\times$ that time, measured from arrival. Every measured task counts once as \emph{within SLO}, \emph{late}, or \emph{failed} (timeout or pool exhaustion), so no policy gains by dropping tasks. Unloaded times, cold starts and setup are measured and reported separately.
 
