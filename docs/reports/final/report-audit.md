@@ -300,7 +300,7 @@ Sources: `docs/research/heldout-eval-plan.md` (pre-registration, `5ff0d12`) and
 | §5.5 | Simulator overestimates strict's advantage by 0.55 (1 s) and 0.43 (10 s), opposite sign at 1 s | `score-gpu.txt` (−0.525 vs +0.025; +0.600 vs +1.025) | ✓ |
 | Table 4, Sim row | +0.03; +1.03 bold (CI [+0.49, +1.56]) | `score-gpu.txt` counterpart lines | ✓ |
 | §7 | Stage C ratio 1.012, EQUIVALENT | `stage-c/equivalence.txt` in the pod archive | ✓ |
-| App. B | 104 of 106 non-merge commits with a Claude trailer | `git log --no-merges` over all project branches, counted with this commit | ✓ |
+| App. B | 105 of 107 non-merge commits with a Claude trailer | `git log --no-merges` over all project branches, counted with this commit | ✓ |
 
 ## 7. Restored after the appendices moved (2026-12-06)
 

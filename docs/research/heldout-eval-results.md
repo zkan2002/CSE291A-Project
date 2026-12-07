@@ -138,8 +138,10 @@ Also at 10 s, S−T was +0.975 [+0.370, +1.580], with S better on all 5 seeds. A
 
 **Q3 (10 s, the tuned-baseline comparison): inconclusive by the rule.** The CI of S−best
 includes 0: [−0.03, +1.23]. Strict is never worse than the re-tuned request-level baseline
-(N = 4), and it beats the task-level baseline at N = 8 with a CI above 0. Strict turns 48 pool
-failures into 18 late tasks and 6 pool failures.
+(N = 4), and it beats the task-level baseline at N = 8 with a CI above 0. Matching tasks by seed
+and ID against A: strict rescued 35 of A's 48 pool failures into on-time completions (9 more
+finished late, 4 still failed), while 11 of A's 52 on-time tasks became late (9) or failed (2);
+on-time completions rose from 52 to 76.
 
 The simulator predicted a gain of +1.03, with its CI above 0. The GPU gain is smaller (+0.60),
 so the simulator's direction holds at 10 s but its size does not.
