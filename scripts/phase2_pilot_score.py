@@ -125,14 +125,21 @@ def main() -> int:
     ap.add_argument("--select-strict", action="store_true",
                     help="two-arm re-screen (issue #18): D4's strict step alone, strict vs FIFO; "
                          "print SELECT: footprint_fifo|INCONCLUSIVE")
+    ap.add_argument("--select-ttl", action="store_true",
+                    help="three-arm TTL pilot (phase2-ttl-pilot-plan.md): D4's strict step applied to "
+                         "footprint_ttl_fifo vs FIFO, with ttl - strict reported (P4.2); "
+                         "print SELECT: footprint_ttl_fifo|INCONCLUSIVE")
     ap.add_argument("--seeds", type=int, default=None, metavar="N",
-                    help="with --select-strict: the pre-registered number of seeds per arm and rate")
+                    help="with --select-strict or --select-ttl: the pre-registered number of seeds "
+                         "per arm and rate")
     ap.add_argument("--sensitivity", action="append", default=[], metavar="LABEL=SWEEP_DIR",
                     help="the same pilot under a changed condition (D5 'default-timing', D6 'delay-10s'): "
                          "report each contrast's sign in both; repeatable; never used for selection")
     args = ap.parse_args()
     if args.select_strict and (args.select or args.seeds is None):
         ap.error("--select-strict needs --seeds N and excludes --select")
+    if args.select_ttl and (args.select or args.select_strict or args.seeds is None):
+        ap.error("--select-ttl needs --seeds N and excludes --select and --select-strict")
     if args.print_primary:
         rows = [score_run(d) for d in sorted((args.sweep_dir / "runs").iterdir())
                 if d.is_dir() and not d.name.endswith(".partial")]
@@ -206,6 +213,9 @@ def main() -> int:
     if args.select_strict:
         print()
         select_strict(by, incomplete, args.seeds)
+    if args.select_ttl:
+        print()
+        select_ttl(by, incomplete, args.seeds)
     for spec in args.sensitivity:
         label, sep, sens_dir = spec.partition("=")
         if not sep:
@@ -222,6 +232,7 @@ def main() -> int:
 # --- contrasts, selection rule and timing sensitivity (decisions D1-D5, phase2-pilot-plan.md) ----
 
 FIFO, STRICT, BYPASS = "request_level_fifo", "footprint_fifo", "footprint_bypass1"
+TTL = "footprint_ttl_fifo"
 MARGIN = 0.125
 """Bypass must beat strict by at least this mean SLO-goodput (tasks/min): one agent task per run."""
 
@@ -325,6 +336,37 @@ def select_strict(by, incomplete: bool, n_seeds: int) -> str:
     return choice
 
 
+def select_ttl(by, incomplete: bool, n_seeds: int) -> str:
+    """The three-arm TTL pilot (phase2-ttl-pilot-plan.md §6): D4's strict step applied to
+    ``footprint_ttl_fifo`` against FIFO, over the pre-registered ``n_seeds`` seed averages; the
+    TTL arm against strict (P4.2) is printed beside it and never enters the choice. Prints and
+    returns ``footprint_ttl_fifo`` or INCONCLUSIVE; REFUSED unless all three arms have all
+    ``n_seeds`` seeds at both rates."""
+    da, db = contrast(by, FIFO, TTL), contrast(by, STRICT, TTL)
+    print(_fmt_contrast(f"budget enforcement with TTL-counted retained context ({TTL} - {FIFO})", da))
+    print(_fmt_contrast(f"retention accounting ({TTL} - {STRICT}), reported, not a check", db))
+    arms = [_policy(by, name) for name in (FIFO, STRICT, TTL)]
+    complete = (len(da["rates"]) == 2 and da["n"] == n_seeds and db["n"] == n_seeds
+                and all(len(arm.get(r, {})) == n_seeds for arm in arms for r in da["rates"]))
+    if incomplete or not complete:
+        print(f"SELECT: REFUSED (incomplete pilot: all three arms need {n_seeds} seeds at both rates)")
+        return "REFUSED"
+    _, s, t = arms
+    for r in da["rates"]:
+        mean = lambda arm, k: statistics.fmean(x[k] for x in arm[r].values())  # noqa: E731
+        print(f"  P4.2 at {r:g}/s: mean queueing s strict {mean(s, 'queue_mean_s'):.2f}, "
+              f"ttl {mean(t, 'queue_mean_s'):.2f}; cached fraction strict {mean(s, 'cached_fraction'):.3f}, "
+              f"ttl {mean(t, 'cached_fraction'):.3f} "
+              f"({100 * (mean(t, 'cached_fraction') - mean(s, 'cached_fraction')):+.1f} points)")
+    checks = {"CI of ttl - FIFO above 0": da["lo"] > 0,
+              "ttl - FIFO mean >= 0 at each rate": all(m >= 0 for m in da["per_rate"].values())}
+    for check, ok in checks.items():
+        print(f"  [{'pass' if ok else 'FAIL'}] ttl: {check}")
+    choice = TTL if all(checks.values()) else "INCONCLUSIVE"
+    print(f"SELECT: {choice}" + (" (hold the GPU run)" if choice == "INCONCLUSIVE" else ""))
+    return choice
+
+
 def _sign(x: float) -> int:
     return 0 if abs(x) < 1e-9 else (1 if x > 0 else -1)
 
@@ -333,9 +375,10 @@ def sensitivity(by, sens_by, label: str) -> None:
     """D5/D6: the same contrasts under a changed condition (``label``); any change of sign is
     reported as a dependence on that condition."""
     print(f"sensitivity {label}: primary (this sweep) vs {label}")
-    for name, base, arm in (("strict - FIFO", FIFO, STRICT), ("bypass - strict", STRICT, BYPASS)):
+    for name, base, arm in (("strict - FIFO", FIFO, STRICT), ("bypass - strict", STRICT, BYPASS),
+                            ("ttl - FIFO", FIFO, TTL), ("ttl - strict", STRICT, TTL)):
         if not (_policy(by, arm) and _policy(by, base)):
-            continue  # an arm absent from the primary sweep (the two-arm re-screen has no bypass)
+            continue  # an arm absent from the primary sweep (only the TTL pilot has a TTL arm)
         cal, dft = contrast(by, base, arm), contrast(sens_by, base, arm)
         pairs = [("pooled", cal["mean"], dft["mean"])]
         pairs += [(f"{r:g}/s", cal["per_rate"].get(r, math.nan), dft["per_rate"].get(r, math.nan))

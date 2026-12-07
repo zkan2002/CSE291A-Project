@@ -13,7 +13,12 @@ tracks the token footprint it has admitted: each model request in flight
 way whose last model request was pinned to a slot and succeeded (prompt plus
 output), until that slot is given to another model request or the agent task
 ends. Every change is recorded (``Recorder.kv``), with the runtime's own
-occupancy beside it when ``kv_probe`` gives one (the simulated runtime).
+occupancy beside it when ``kv_probe`` gives one (the simulated runtime). The
+policy sees that retained context in ``ProxyState.retained``.
+
+The proxy asks the policy to decide whenever a model request arrives or finishes,
+and also at any later time its ``next_decision_s`` names (one wake-up armed at a
+time, the earliest asked for).
 """
 
 from __future__ import annotations
@@ -25,7 +30,7 @@ from typing import Callable, Mapping
 
 from agentserve.clock import Clock
 from agentserve.policy import (ActiveRequest, AdmissionPolicy, PendingRequest,
-                               ProxyState, RequestRef)
+                               ProxyState, RequestRef, RetainedContext)
 from agentserve.recorder import Recorder, RequestRecord, TaskRecord
 from agentserve.runtime import ModelRequest, RequestTimeout, Runtime, RuntimeFailure
 from agentserve.workload import AgentTaskSpec
@@ -55,17 +60,23 @@ class Proxy:
         self._waiting: list[_Waiting] = []
         self._active: dict[RequestRef, ActiveRequest] = {}
         self._admitted_tasks: dict[int, int | None] = {}
-        self._retained: dict[int, tuple[int, int]] = {}
-        """Agent task -> (slot, tokens) of the retained context it has pinned there."""
+        self._retained: dict[int, RetainedContext] = {}
+        """Agent task -> the retained context it has pinned to a slot."""
         self._kv_probe = kv_probe
         self._last_kv: dict | None = None
+        self._wakeup: asyncio.Task | None = None
+        self._wakeup_at = float("inf")
 
     async def run(self, tasks: list[AgentTaskSpec]) -> None:
         running = []
         for spec in sorted(tasks, key=lambda t: t.arrival_s):
             await self._clock.sleep(spec.arrival_s - self._clock.now())
             running.append(asyncio.create_task(self._run_task(spec)))
-        await asyncio.gather(*running)
+        try:
+            await asyncio.gather(*running)
+        finally:
+            if self._wakeup is not None:
+                self._wakeup.cancel()
 
     async def _run_task(self, spec: AgentTaskSpec) -> None:
         arrived = self._clock.now()
@@ -147,8 +158,9 @@ class Proxy:
         finally:
             del self._active[ref]
             if completion is not None and slot is not None:
-                self._retained[task_id] = (slot, len(request.prompt_tokens)
-                                           + len(completion.output_tokens))
+                self._retained[task_id] = RetainedContext(
+                    task_id, slot, len(request.prompt_tokens) + len(completion.output_tokens),
+                    self._clock.now())
             self._record_kv()
             self._schedule()
         self._record_request(ref, arrived, admitted, request, completion.slot,
@@ -162,14 +174,7 @@ class Proxy:
         if not self._waiting:
             return
         decision_started = time.perf_counter()  # policy overhead: wall time, not the run clock
-        state = ProxyState(
-            now_s=self._clock.now(),
-            pending=tuple(w.pending for w in self._waiting),
-            active=tuple(self._active.values()),
-            admitted_tasks=dict(self._admitted_tasks),
-            memory_budget_tokens=self._memory_budget_tokens,
-            n_slots=self._n_slots,
-        )
+        state = self._state()
         admissions = self._policy.decide(state)
         self._recorder.decision(t_s=state.now_s, decision_s=time.perf_counter() - decision_started,
                                 n_pending=len(state.pending), n_admitted=len(admissions))
@@ -185,15 +190,46 @@ class Proxy:
             self._retained.pop(p.ref.task_id, None)
             if admission.slot is not None:
                 self._retained = {t: r for t, r in self._retained.items()
-                                  if r[0] != admission.slot}
+                                  if r.slot != admission.slot}
             waiting.admitted.set_result(admission.slot)
         if admissions:
             self._record_kv()
+        self._arm_wakeup()
+
+    def _state(self) -> ProxyState:
+        return ProxyState(
+            now_s=self._clock.now(),
+            pending=tuple(w.pending for w in self._waiting),
+            active=tuple(self._active.values()),
+            admitted_tasks=dict(self._admitted_tasks),
+            memory_budget_tokens=self._memory_budget_tokens,
+            n_slots=self._n_slots,
+            retained=tuple(self._retained.values()),
+        )
+
+    def _arm_wakeup(self) -> None:
+        """If model requests still wait and the policy names a later time to decide
+        again, wake up then (unless an earlier wake-up is already armed)."""
+        next_decision = getattr(self._policy, "next_decision_s", None)
+        if next_decision is None or not self._waiting:
+            return
+        at = next_decision(self._state())
+        if at is None or at <= self._clock.now() or at >= self._wakeup_at:
+            return
+        if self._wakeup is not None:
+            self._wakeup.cancel()
+        self._wakeup_at = at
+        self._wakeup = asyncio.ensure_future(self._wake(at))
+
+    async def _wake(self, at: float) -> None:
+        await self._clock.sleep(at - self._clock.now())
+        self._wakeup, self._wakeup_at = None, float("inf")
+        self._schedule()
 
     def _record_kv(self) -> None:
         """The admitted token footprint, if it (or the runtime's occupancy) changed."""
         in_flight = sum(a.n_prompt_tokens + a.n_predict for a in self._active.values())
-        retained = sum(n for _, n in self._retained.values())
+        retained = sum(r.n_tokens for r in self._retained.values())
         kv = {"admitted_tokens": in_flight + retained, "in_flight_tokens": in_flight,
               "retained_tokens": retained,
               "runtime_kv_tokens": None if self._kv_probe is None else self._kv_probe()}

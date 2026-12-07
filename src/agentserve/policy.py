@@ -8,7 +8,13 @@ which pending model requests to admit now and on which slot.
 One scoped exception (ADR-0005): ``footprint_bypass1`` keeps state across
 decisions, the head of the queue whose bypass allowance is spent, keyed by its
 ``RequestRef``, because that allowance is not derivable from a snapshot. Every
-other policy, ``footprint_fifo`` included, stays a pure decision.
+other policy, ``footprint_fifo`` and ``footprint_ttl_fifo`` included, stays a pure
+decision.
+
+A policy may also define ``next_decision_s(state) -> float | None``: a time at which
+it wants to decide again although no model request arrives or finishes. The proxy
+then wakes up and calls ``decide`` at that time (``footprint_ttl_fifo``, whose
+counted retained context expires).
 """
 
 from __future__ import annotations
@@ -40,6 +46,18 @@ class ActiveRequest:
 
 
 @dataclass(frozen=True)
+class RetainedContext:
+    """The context an agent task under way left on a slot: its last model request was
+    pinned there and succeeded at ``since_s``. It is the proxy's belief: the runtime may
+    already have purged it (``try_clear_idle_slots``)."""
+    task_id: int
+    slot: int
+    n_tokens: int
+    """Prompt + output tokens of that model request."""
+    since_s: float
+
+
+@dataclass(frozen=True)
 class ProxyState:
     now_s: float
     pending: tuple[PendingRequest, ...]
@@ -49,6 +67,8 @@ class ProxyState:
     finished), mapped to the slot their latest model request was admitted on."""
     memory_budget_tokens: int
     n_slots: int
+    retained: tuple[RetainedContext, ...] = ()
+    """Retained context of agent tasks under way, by the proxy's tracking."""
 
 
 @dataclass(frozen=True)
@@ -143,7 +163,7 @@ class FootprintFifo(RequestLevelFifo):
 
     def _select(self, state: ProxyState) -> list[PendingRequest]:
         free = self._free(state)
-        used = _in_flight_footprint(state)
+        used = self._base_footprint(state)
         admit = []
         for i, req in enumerate(state.pending):
             if len(admit) >= free:
@@ -156,6 +176,10 @@ class FootprintFifo(RequestLevelFifo):
             admit.append(req)
             used += _footprint(req)
         return admit
+
+    def _base_footprint(self, state: ProxyState) -> int:
+        """The footprint the test starts from: here the in-flight footprint alone (D1)."""
+        return _in_flight_footprint(state)
 
     def _bypasser(self, state: ProxyState, head: int, used: int) -> PendingRequest | None:
         """A later pending model request to admit past ``state.pending[head]``, which the
@@ -187,6 +211,50 @@ class FootprintBypass(FootprintFifo):
         return bypasser
 
 
+class FootprintTtlFifo(FootprintFifo):
+    """Strict footprint admission that counts retained context for a while (option (b) of
+    docs/research/phase2-techniques.md §4, after Continuum's TTL pins): as ``FootprintFifo``,
+    but the footprint the test starts from also counts each agent task's retained context for
+    ``retained_ttl_s`` after the model request that left it finished. Its count is released
+    at once when that agent task's next model request is pending, since that request's prompt
+    already contains it: counting both would count it twice and block the request behind its
+    own context. The TTL bounds every wait on retained context, so it cannot deadlock strict
+    FIFO the way counting all retained context can. ``next_decision_s`` asks the proxy to
+    decide again when the first counted retained context expires while the head is blocked."""
+
+    def __init__(self, concurrency: int, *, retained_ttl_s: float, pin_slots: bool = True) -> None:
+        super().__init__(concurrency, pin_slots=pin_slots)
+        if not retained_ttl_s > 0:
+            raise ValueError(f"retained_ttl_s must be > 0, not {retained_ttl_s!r}")
+        self.retained_ttl_s = retained_ttl_s
+
+    def _counted(self, state: ProxyState) -> list[RetainedContext]:
+        waiting = {p.ref.task_id for p in state.pending}
+        return [r for r in state.retained
+                if r.task_id not in waiting and state.now_s < self._expiry(r)]
+
+    def _expiry(self, r: RetainedContext) -> float:
+        """When ``r`` stops counting; ``decide`` and ``next_decision_s`` both compare against
+        this one expression, so a decision at the requested time sees it expired."""
+        return r.since_s + self.retained_ttl_s
+
+    def _base_footprint(self, state: ProxyState) -> int:
+        return _in_flight_footprint(state) + sum(r.n_tokens for r in self._counted(state))
+
+    def next_decision_s(self, state: ProxyState) -> float | None:
+        counted = self._counted(state)
+        if not counted:
+            return None
+        used, free = self._base_footprint(state), self._free(state)
+        for i, req in enumerate(state.pending):
+            if i >= free:
+                return None  # held by N, not by the footprint: a completion decides again
+            if used + _footprint(req) > state.memory_budget_tokens:
+                return min(self._expiry(r) for r in counted)
+            used += _footprint(req)
+        return None
+
+
 def _footprint(req: PendingRequest | ActiveRequest) -> int:
     return req.n_prompt_tokens + req.n_predict
 
@@ -200,7 +268,15 @@ def _unpinned_slot(pinned, n_slots: int) -> int | None:
     return next((s for s in range(n_slots) if s not in taken), None)
 
 
-def build_policy(name: str, *, concurrency: int, pin_slots: bool = True) -> AdmissionPolicy:
+def build_policy(name: str, *, concurrency: int, pin_slots: bool = True,
+                 retained_ttl_s: float | None = None) -> AdmissionPolicy:
+    """``retained_ttl_s`` is required by ``footprint_ttl_fifo`` and refused by the others."""
+    if name == "footprint_ttl_fifo":
+        if retained_ttl_s is None:
+            raise ValueError("footprint_ttl_fifo needs retained_ttl_s")
+        return FootprintTtlFifo(concurrency, retained_ttl_s=retained_ttl_s, pin_slots=pin_slots)
+    if retained_ttl_s is not None:
+        raise ValueError(f"{name!r} does not take retained_ttl_s")
     if name == "task_level_fifo":
         return TaskLevelFifo(concurrency, pin_slots=pin_slots)
     if name == "request_level_fifo":

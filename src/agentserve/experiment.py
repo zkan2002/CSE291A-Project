@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import math
+import statistics
 import tomllib
 from pathlib import Path
 from typing import Any
@@ -36,8 +38,24 @@ def admission_policy(config: dict[str, Any]) -> AdmissionPolicy:
     """The [policy] table's admission policy, pinning agent tasks to slots
     (``id_slot``) as ``config.pin_slots`` says (pilot amendment 6)."""
     policy_cfg = config["policy"]
+    ttl = None
+    if policy_cfg["name"] == "footprint_ttl_fifo":
+        ttl = policy_cfg.get("retained_ttl_s", default_retained_ttl_s(config))
     return build_policy(policy_cfg["name"], concurrency=policy_cfg["concurrency"],
-                        pin_slots=cfg.pin_slots(config))
+                        pin_slots=cfg.pin_slots(config), retained_ttl_s=ttl)
+
+
+RETAINED_TTL_QUANTILE = 0.9
+
+
+def default_retained_ttl_s(config: dict[str, Any]) -> float:
+    """``footprint_ttl_fifo``'s TTL unless ``[policy] retained_ttl_s`` sets one: the p90 tool
+    delay of the run's workload (the largest over its task classes), ``median * exp(z90 *
+    sigma)`` for the log-normal tool delay. It is a property of the tool-delay distribution,
+    not of any one agent task's delay (docs/research/phase2-ttl-pilot-plan.md §3)."""
+    z = statistics.NormalDist().inv_cdf(RETAINED_TTL_QUANTILE)
+    classes = WorkloadConfig.from_config(config["workload"]).classes
+    return max(c.tool_delay_median_s * math.exp(z * c.tool_delay_sigma) for c in classes)
 
 
 def workload_tasks(config: dict[str, Any]) -> list[AgentTaskSpec]:

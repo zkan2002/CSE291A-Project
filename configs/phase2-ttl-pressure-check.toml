@@ -1,0 +1,59 @@
+# Phase 2 TTL-retained pilot (docs/research/phase2-ttl-pilot-plan.md): strict footprint admission
+# that counts retained context for a TTL (D, footprint_ttl_fifo) vs request-level FIFO (A) and
+# strict in-flight-only footprint admission (B), on 30 fresh development workloads (dev seeds 36-65).
+# Run it through scripts/phase2-ttl-pilot.sh. Below this header it is identical to the #18 config of
+# the same role except for the seeds (36-65, not 6-35) and the arms (A, B and D).
+#
+# Arms (all N = 8 on 8 slots, the same id_slot pinning):
+#   A request_level_fifo     the matched control: Phase 1's best fixed N at 16k
+#   B footprint_fifo         A + footprint gate on in-flight footprint alone (D1); strict FIFO
+#   D footprint_ttl_fifo     B, but the gate also counts each agent task's retained context for a
+#                            TTL after its last model request finished (released at once when its
+#                            next model request is pending). TTL = p90 of the run's tool delay,
+#                            median * exp(1.2816 * sigma): 1.898 s at a 1 s median, 18.98 s at 10 s
+#
+# Fixed: 16k budget, 8 slots, resident caching, default mix, output lengths (n_predict exact),
+# task SLO = 3x unloaded time on the reference runtime, hard timeout 10x, Phase 1 run protocol.
+# Never set split = "eval" here: evaluation seeds stay held out.
+# Step 0, the pressure gate: request-level FIFO alone, calibrated timing, 1 s median tool
+# delay, on the new seeds. The runner stops (exit 2) unless the control loses agent tasks
+# to pool_exhausted at both rates (same thresholds as #15).
+
+[sweep]
+seeds = [36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65]
+slots = 8
+
+[[grid]]
+policy = ["request_level_fifo"]
+concurrency = [8]
+memory_budget = [16384]
+arrival_rate = [0.025, 0.05]
+cache_policy = ["resident"]
+
+[base.run]
+seed = 1
+split = "dev"             # development workloads only; never "eval" in the pilot
+warmup_s = 60
+duration_s = 540
+
+[base.workload]
+mix = "default"
+arrival_rate_per_s = 0.05
+arrival_mode = "poisson"
+tool_result_tokens = 200
+tool_delay_median_s = 1.0
+tool_delay_sigma = 0.5
+
+[base.policy]
+name = "request_level_fifo"
+concurrency = 8
+
+[base.runtime]
+kind = "simulated"
+n_slots = 8
+memory_budget_tokens = 16384
+prompt_token_s = 0.00048       # calibrated: median prefill s per uncached token, machine B, request-level N=8, 16k, 0.05/s
+output_token_s = 0.017         # calibrated: median decode s per output token, same runs (sim default 0.01)
+cache_ram_tokens = 0
+cache_idle_slots = false
+cache_prompt = true
