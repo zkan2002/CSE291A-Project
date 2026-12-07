@@ -64,7 +64,8 @@ That is the same mix-dependence the dev screens showed across seeds.
 **Tuned baselines.** Which baseline is best changes with the configuration:
 
 - At 1 s, T (N = 4) beats A (N = 8) at 0.05–0.1/s on 16k.
-- At 10 s, A at its re-tuned N = 4 beats T (N = 8).
+- At 10 s, A at its re-tuned N = 4 beats T (N = 8) at 0.05–0.1/s on 16k. (At 0.025/s the better
+  baseline varies: A at 1 s, held-out mix; T at 10 s, few-heavy mix.)
 - At 32k the two coincide, since 16 slots never all fill.
 
 Against the re-tuned 10 s baselines, S gains at 0.025–0.05/s and loses at 0.1/s on 16k.
@@ -158,8 +159,8 @@ report).
 
 ### Overall
 
-On held-out workloads, the GPU agrees with the simulator on the *direction* at both delays:
-strict helps at 10 s and hurts at 1 s, against FIFO baselines at their own tuned N. Neither
+On held-out workloads, the GPU means point the same way as the simulator's at both delays:
+above zero at 10 s and below zero at 1 s, against FIFO baselines at their own tuned N. Neither
 GPU contrast against the best tuned baseline clears zero with five seeds. The answer to "does
 footprint admission beat the best tuned fixed limit?" therefore depends on the tool delay. It
 does not beat it at 1 s, and at 10 s it is better by an amount that five seeds cannot separate

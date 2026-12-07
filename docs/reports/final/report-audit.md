@@ -127,7 +127,7 @@ Each row names the report location, the claim, the authoritative source checked,
 | Fig. 3b | Per-seed GPU/sim B − A | `analysis.txt` §2 (parsed) | ✓ |
 | Fig. 3a, §5.3 | r = −0.88 over 30 seeds; 14 regressions, 6 ties at 0.05/s | `phase2-strict-pilot/run1/score.txt` (parsed; r recomputed by the script) | ✓ |
 | Table 2 | Every pooled CI, per-rate and copy value for #15, #18, TTL, plus B − A on seeds 36–65 | The three `score.txt` files (pooled, per-rate and sensitivity lines) | ✓. CIs rounded to 2 dp; per-rate 0.325 → 0.33, 0.175 → 0.18, 0.188 → 0.19 (round half up) |
-| §5.3 | Strict at 0.025/s +0.188 ± 0.119; 0.05/s −0.325 ± 0.368; 241 pool → 228 late + 91 timeouts; smallest qualifying mean 0.165 | `phase2-strict-pilot-results.md` §2, §4; `score.txt` | ✓ |
+| §5.3 | Strict at 0.025/s +0.188 ± 0.119; 0.05/s −0.325 ± 0.368, CI [−0.693, +0.043] (worded as a lower mean that failed the rule, not "hurts"; the power argument was removed 2026-12-06); 241 pool → 228 late + 91 timeouts | `phase2-strict-pilot-results.md` §2, §4; `score.txt` | ✓ |
 | §5.3 | Worst seeds: queueing 14–32 s, cached 0.06–0.08, 82–92% lost | Results §5 | ✓ (a first draft said 0.05–0.08; corrected) |
 | §5.3 | Post-hoc copy CIs [+0.18, +0.38], [+0.52, +0.81] | Results §7 (+0.281 [+0.180, +0.382]; +0.667 [+0.519, +0.814]) | ✓ |
 | §5.3 | Zero pool failures in every sim run of strict; in-flight ≤ 16,350; every long task completed | #15 §7, #18 §8, TTL §7; long tasks 17/17, 37/37, 99/99, 194/194, 85/85, 174/174 | ✓ |
@@ -301,4 +301,4 @@ Sources: `docs/research/heldout-eval-plan.md` (pre-registration, `5ff0d12`) and
 | §5.5 | GPU below simulator by 0.55 (1 s) and 0.43 (10 s) | `score-gpu.txt` (−0.525 vs +0.025; +0.600 vs +1.025) | ✓ |
 | Table 4, Sim row | +0.03; +1.03 bold (CI [+0.49, +1.56]) | `score-gpu.txt` counterpart lines | ✓ |
 | §5.5, §7 | Stage C ratio 1.012, EQUIVALENT | `stage-c/equivalence.txt` in the pod archive | ✓ |
-| App. B | 98 of 100 non-merge commits with a Claude trailer | `git log --no-merges` over all project branches, counted with this commit | ✓ |
+| App. B | 99 of 101 non-merge commits with a Claude trailer | `git log --no-merges` over all project branches, counted with this commit | ✓ |
